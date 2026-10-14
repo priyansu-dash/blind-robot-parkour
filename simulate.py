@@ -86,16 +86,14 @@ def cpg_trot_action(
 
     def leg_targets(phi: float, front: bool):
         s = math.sin(phi)
-        base_thigh = 0.72 if front else 0.92
+        base_thigh = 0.76 if front else 0.96
         base_calf  = -1.50
-
-        if s > 0:  # swing phase: lift and kick forward (-thigh, -calf)
-            thigh_tgt = base_thigh - swing_thigh * s
-            calf_tgt  = base_calf  - swing_calf  * s
-        else:      # stance phase: push backward (+thigh)
-            thigh_tgt = base_thigh - stance_thigh * s
+        if s > 0:
+            thigh_tgt = base_thigh - 0.50 * s
+            calf_tgt  = base_calf  - 0.45 * s
+        else:
+            thigh_tgt = base_thigh - 0.30 * s
             calf_tgt  = base_calf
-
         return thigh_tgt, calf_tgt
 
     thigh_FL, calf_FL = leg_targets(phi_A, front=True)
@@ -105,7 +103,6 @@ def cpg_trot_action(
 
     defaults = np.array([DEFAULT_JOINT_ANGLES[n] for n in A1_DOF_NAMES])
     q_targets = defaults.copy()
-
     q_targets[IDX_FL_THG] = thigh_FL;  q_targets[IDX_FR_THG] = thigh_FR
     q_targets[IDX_RL_THG] = thigh_RL;  q_targets[IDX_RR_THG] = thigh_RR
     q_targets[IDX_FL_CLF] = calf_FL;   q_targets[IDX_FR_CLF] = calf_FR

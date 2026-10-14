@@ -332,24 +332,23 @@ class A1FlatEnv:
         phi_B = phi_A + math.pi
 
         roll, pitch, yaw = self._get_roll_pitch_yaw()
-        base_ang_vel = self._get_base_ang_vel_body()
         base_pos = self._get_base_pos()
-        w_z = base_ang_vel[2]
         lat_y = base_pos[1]
 
-        # Active heading and lateral stabilization steering (replaces destabilizing hip sway)
-        steer = float(np.clip(0.40 * yaw + 0.12 * w_z + 0.30 * lat_y, -0.15, 0.15))
+        # Differential stride heading control (Raibert 1986 / Walk These Ways Margolis 2023)
+        # Yaw is steered smoothly via differential forward stride on the sagittal plane;
+        # Hips remain locked at nominal trapezoidal stance (+/-0.1 rad) to avoid roll disturbances.
+        steer = float(np.clip(0.08 * yaw + 0.04 * lat_y, -0.05, 0.05))
 
         def leg_targets(phi: float, front: bool, steer_side: float):
             s = math.sin(phi)
-            base_thigh = 0.72 if front else 0.92
+            base_thigh = 0.76 if front else 0.96
             base_calf  = -1.50
-            thigh_adj = steer_side * 0.08
             if s > 0:
-                thigh_tgt = base_thigh - (0.55 + thigh_adj) * s
-                calf_tgt  = base_calf  - 0.50 * s
+                thigh_tgt = base_thigh - (0.50 + steer_side) * s
+                calf_tgt  = base_calf  - 0.45 * s
             else:
-                thigh_tgt = base_thigh - (0.35 + thigh_adj) * s
+                thigh_tgt = base_thigh - 0.30 * s
                 calf_tgt  = base_calf
             return thigh_tgt, calf_tgt
 
@@ -359,12 +358,7 @@ class A1FlatEnv:
         thigh_RR, calf_RR = leg_targets(phi_A, front=False, steer_side=steer)
 
         q_targets = self._default_dof_pos.copy()
-        # Hip differential correction maintains heading on centerline
-        q_targets[0] += steer
-        q_targets[1] += steer
-        q_targets[2] += steer
-        q_targets[3] += steer
-
+        # Stable trapezoidal base: hips strictly maintain default angles (+/- 0.1 rad)
         q_targets[4] = thigh_FL; q_targets[5] = thigh_FR
         q_targets[6] = thigh_RL; q_targets[7] = thigh_RR
         q_targets[8] = calf_FL;  q_targets[9] = calf_FR

@@ -1,0 +1,577 @@
+"""
+env.py
+──────
+A1FlatEnv — MuJoCo flat-ground walking environment for the teacher policy.
+
+Design closely follows legged_robot.py from the extreme-parkour codebase:
+  • Proprioceptive observation (43 dims: ang_vel, gravity, dof_pos, dof_vel, last_action, cmd_vel_x)
+  • Reward formulation matching extreme-parkour teacher (tracking_goal_vel, lin_vel_z, ang_vel_xy,
+    orientation, dof_acc, action_rate, torques, collision, dof_error)
+  • PD controller converting policy action offsets to motor torques
+  • Domain randomisation: friction, base mass, random pushes, motor strength
+  • Full MuJoCo integration with freejoint base and 12 actuated joints
+"""
+
+import os
+import math
+from typing import Dict, List, Optional, Tuple
+import numpy as np
+import mujoco
+
+from .config import A1EnvConfig, DEFAULT_JOINT_ANGLES, A1_DOF_NAMES
+from .math_utils import (
+    euler_from_quat_wxyz,
+    quat_rotate_inverse,
+)
+
+
+def _find_model(path: str) -> str:
+    """Resolve model XML path."""
+    if os.path.isabs(path) and os.path.exists(path):
+        return path
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        path,
+        os.path.join(here, path),
+        os.path.join(here, "..", path),
+        os.path.join(here, "..", "..", path),
+    ]
+    for c in candidates:
+        norm = os.path.normpath(c)
+        if os.path.exists(norm):
+            return norm
+    raise FileNotFoundError(
+        f"Cannot find MuJoCo model at '{path}'. Searched:\n  " + "\n  ".join(candidates)
+    )
+
+
+class A1FlatEnv:
+    """
+    MuJoCo environment for A1 quadruped flat-ground walking.
+    """
+
+    PENALISE_BODY_KEYWORDS = ("thigh", "calf", "trunk", "base", "hip")
+    FOOT_NAMES = ("FL_foot", "FR_foot", "RL_foot", "RR_foot")
+
+    def __init__(self, cfg: Optional[A1EnvConfig] = None, render: bool = False):
+        self.cfg = cfg or A1EnvConfig()
+        self._render = render
+
+        # Load MuJoCo model
+        resolved_path = _find_model(self.cfg.model_path)
+        self.model = mujoco.MjModel.from_xml_path(resolved_path)
+        self.data = mujoco.MjData(self.model)
+
+        self.renderer = None
+        if self._render:
+            try:
+                self.renderer = mujoco.Renderer(self.model)
+            except Exception:
+                self.renderer = None
+
+        # Parse joints and actuator mappings
+        self._parse_joints()
+
+        # Default joint positions in policy order
+        self._default_dof_pos = np.array(
+            [DEFAULT_JOINT_ANGLES.get(n, 0.0) for n in self._dof_names],
+            dtype=np.float64,
+        )
+
+        # Simulation parameters
+        self.policy_dt = self.cfg.policy_dt
+        self.max_steps = self.cfg.max_episode_steps
+        self.num_dof = len(self._dof_names)
+
+        # Domain randomisation buffers
+        self._init_dr_buffers()
+
+        # Episode state
+        self._last_action = np.zeros(self.num_dof, dtype=np.float64)
+        self._last_dof_vel = np.zeros(self.num_dof, dtype=np.float64)
+        self._last_torques = np.zeros(self.num_dof, dtype=np.float64)
+        self._step_count = 0
+        self._episode_steps = 0
+        self._cmd_vel_x = 0.5
+        self._push_countdown = 0
+        self._feet_air_time = np.zeros(4, dtype=np.float64)
+        self._last_contacts = np.ones(4, dtype=bool)
+
+        self._episode_sums: Dict[str, float] = {}
+
+        self.reset()
+
+    # ------------------------------------------------------------------
+    # Joint & Model setup
+    # ------------------------------------------------------------------
+
+    def _parse_joints(self):
+        """Map joints, dof addresses, and actuator indices to A1_DOF_NAMES order."""
+        self._dof_names: List[str] = list(A1_DOF_NAMES)
+        self._dof_qpos_indices = []
+        self._dof_qvel_indices = []
+        self._actuator_indices = []
+
+        for name in self._dof_names:
+            jnt_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            if jnt_id < 0:
+                raise ValueError(f"Joint '{name}' not found in MuJoCo model.")
+            self._dof_qpos_indices.append(self.model.jnt_qposadr[jnt_id])
+            self._dof_qvel_indices.append(self.model.jnt_dofadr[jnt_id])
+
+            act_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+            if act_id < 0:
+                raise ValueError(f"Actuator '{name}' not found in MuJoCo model.")
+            self._actuator_indices.append(act_id)
+
+        self._dof_qpos_indices = np.array(self._dof_qpos_indices, dtype=np.int32)
+        self._dof_qvel_indices = np.array(self._dof_qvel_indices, dtype=np.int32)
+        self._actuator_indices = np.array(self._actuator_indices, dtype=np.int32)
+
+        # Trunk body ID
+        self._trunk_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "trunk")
+        if self._trunk_body_id < 0:
+            self._trunk_body_id = 1
+
+        # Penalised geoms (anything on trunk, hip, thigh, calf)
+        self._penalised_geom_ids = set()
+        self._foot_geom_ids = set()
+        self._ordered_foot_geom_ids = [
+            mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, foot)
+            for foot in self.FOOT_NAMES
+        ]
+
+        for g_id in range(self.model.ngeom):
+            g_name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, g_id) or ""
+            if any(foot in g_name for foot in self.FOOT_NAMES):
+                self._foot_geom_ids.add(g_id)
+            elif any(kw in g_name.lower() for kw in self.PENALISE_BODY_KEYWORDS):
+                self._penalised_geom_ids.add(g_id)
+
+    # ------------------------------------------------------------------
+    # Public Gymnasium-style API
+    # ------------------------------------------------------------------
+
+    @property
+    def observation_space_dim(self) -> int:
+        return self.cfg.obs.n_proprio
+
+    @property
+    def action_space_dim(self) -> int:
+        return self.num_dof
+
+    def reset(self) -> np.ndarray:
+        """Reset simulation to nominal standing pose with small noise."""
+        mujoco.mj_resetData(self.model, self.data)
+
+        # Domain randomisation
+        self._resample_dr()
+
+        # Set initial base position and orientation
+        self.data.qpos[:3] = np.array(self.cfg.init_state.pos, dtype=float)
+        self.data.qpos[3:7] = np.array(self.cfg.init_state.quat_wxyz, dtype=float)
+
+        # Default joint positions + small noise
+        noise = np.random.uniform(
+            -self.cfg.init_state.joint_reset_noise,
+            self.cfg.init_state.joint_reset_noise,
+            size=self.num_dof,
+        )
+        self.data.qpos[self._dof_qpos_indices] = self._default_dof_pos + noise
+        self.data.qvel[:] = 0.0
+
+        mujoco.mj_forward(self.model, self.data)
+
+        # Reset episode state
+        self._last_action = np.zeros(self.num_dof, dtype=np.float64)
+        self._last_dof_vel = np.zeros(self.num_dof, dtype=np.float64)
+        self._last_torques = np.zeros(self.num_dof, dtype=np.float64)
+        self._episode_steps = 0
+        self._feet_air_time[:] = 0.0
+        self._last_contacts[:] = True
+        self._episode_sums = {k: 0.0 for k in self._reward_names()}
+        self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
+
+        self._resample_command()
+
+        return self._compute_obs()
+
+    def step(self, action: np.ndarray) -> Tuple[np.ndarray, float, bool, dict]:
+        """Apply action, run physics sub-steps, return (obs, reward, done, info)."""
+        clip_val = 1.2 / self.cfg.control.action_scale
+        action = np.clip(action, -clip_val, clip_val)
+
+        # Decimation inner loop
+        for _ in range(self.cfg.sim.decimation):
+            torques = self._compute_torques(action)
+            clipped_torques = np.clip(
+                torques,
+                -self.cfg.control.torque_limit,
+                self.cfg.control.torque_limit,
+            )
+            self.data.ctrl[self._actuator_indices] = clipped_torques
+            mujoco.mj_step(self.model, self.data)
+
+        self._episode_steps += 1
+        self._step_count += 1
+
+        # Periodic random push
+        self._push_countdown -= 1
+        if self._push_countdown <= 0 and self.cfg.domain_rand.push_robots:
+            self._apply_random_push()
+            self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
+
+        # Reward
+        reward, rew_dict = self._compute_reward(action)
+        for k, v in rew_dict.items():
+            self._episode_sums[k] = self._episode_sums.get(k, 0.0) + v
+
+        # Termination
+        done, term_info = self._check_termination()
+        if done:
+            rew_dict["termination"] = -1.0
+            reward -= 1.0
+
+        if self.cfg.reward.only_positive_rewards:
+            reward = max(0.0, reward)
+
+        obs = self._compute_obs()
+
+        self._last_action = action.copy()
+        self._last_dof_vel = self._get_dof_vel().copy()
+        self._last_torques = torques.copy()
+
+        info = {
+            "reward_breakdown": rew_dict,
+            "episode_sums": self._episode_sums.copy(),
+            **term_info,
+        }
+
+        return obs, float(reward), bool(done), info
+
+    # ------------------------------------------------------------------
+    # Getters
+    # ------------------------------------------------------------------
+
+    def _get_base_pos(self) -> np.ndarray:
+        return self.data.qpos[:3].copy()
+
+    def _get_base_quat(self) -> np.ndarray:
+        return self.data.qpos[3:7].copy()
+
+    def _get_base_lin_vel_world(self) -> np.ndarray:
+        return self.data.qvel[:3].copy()
+
+    def _get_base_ang_vel_world(self) -> np.ndarray:
+        return self.data.cvel[self._trunk_body_id][:3].copy()
+
+    def _get_base_ang_vel_body(self) -> np.ndarray:
+        return self.data.qvel[3:6].copy()
+
+    def _get_projected_gravity(self) -> np.ndarray:
+        return quat_rotate_inverse(self._get_base_quat(), np.array([0.0, 0.0, -1.0]))
+
+    def _get_roll_pitch_yaw(self) -> Tuple[float, float, float]:
+        return euler_from_quat_wxyz(self._get_base_quat())
+
+    def _get_dof_pos(self) -> np.ndarray:
+        return self.data.qpos[self._dof_qpos_indices].copy()
+
+    def _get_dof_vel(self) -> np.ndarray:
+        return self.data.qvel[self._dof_qvel_indices].copy()
+
+    # ------------------------------------------------------------------
+    # Observations
+    # ------------------------------------------------------------------
+
+    def _compute_obs(self) -> np.ndarray:
+        cfg = self.cfg.obs
+        ang_vel = self._get_base_ang_vel_body() * cfg.ang_vel_scale
+        proj_grav = self._get_projected_gravity()
+        dof_pos = (self._get_dof_pos() - self._default_dof_pos) * cfg.dof_pos_scale
+        dof_vel = self._get_dof_vel() * cfg.dof_vel_scale
+        last_act = self._last_action.copy()
+        cmd = np.array([self._cmd_vel_x * cfg.lin_vel_scale])
+
+        parts = [ang_vel, proj_grav, dof_pos, dof_vel, last_act, cmd]
+
+        if getattr(cfg, "use_gait_clock", True):
+            freq = getattr(cfg, "gait_freq", 2.5)
+            phase = (self._episode_steps * self.policy_dt * freq) % 1.0
+            clock = np.array([
+                math.sin(2.0 * math.pi * phase),
+                math.cos(2.0 * math.pi * phase),
+            ], dtype=np.float64)
+            parts.append(clock)
+
+        if getattr(cfg, "include_delta_yaw", True):
+            _, _, yaw = self._get_roll_pitch_yaw()
+            # Extreme Parkour paper line 389: delta_yaw = target_yaw - yaw (target_yaw = 0.0)
+            delta_yaw = math.atan2(math.sin(-yaw), math.cos(-yaw))
+            parts.append(np.array([delta_yaw], dtype=np.float64))
+
+        obs = np.concatenate(parts)
+
+        if cfg.add_noise:
+            noise = np.zeros_like(obs)
+            noise[:3] = np.random.randn(3) * cfg.ang_vel_noise * cfg.noise_level
+            noise[3:6] = np.random.randn(3) * cfg.gravity_noise * cfg.noise_level
+            noise[6:18] = np.random.randn(12) * cfg.dof_pos_noise * cfg.noise_level
+            noise[18:30] = np.random.randn(12) * cfg.dof_vel_noise * cfg.noise_level
+            obs += noise
+
+        return np.clip(obs, -cfg.clip_obs, cfg.clip_obs).astype(np.float32)
+
+    # ------------------------------------------------------------------
+    # PD Control
+    # ------------------------------------------------------------------
+
+    def _compute_cpg_action(self, t: float) -> np.ndarray:
+        freq = getattr(self.cfg.control, "cpg_freq", 2.5)
+        phi_A = 2.0 * math.pi * freq * t
+        phi_B = phi_A + math.pi
+
+        roll, pitch, yaw = self._get_roll_pitch_yaw()
+        base_ang_vel = self._get_base_ang_vel_body()
+        base_pos = self._get_base_pos()
+        w_z = base_ang_vel[2]
+        lat_y = base_pos[1]
+
+        # Active heading and lateral stabilization steering (replaces destabilizing hip sway)
+        steer = float(np.clip(0.40 * yaw + 0.12 * w_z + 0.30 * lat_y, -0.15, 0.15))
+
+        def leg_targets(phi: float, front: bool, steer_side: float):
+            s = math.sin(phi)
+            base_thigh = 0.72 if front else 0.92
+            base_calf  = -1.50
+            thigh_adj = steer_side * 0.08
+            if s > 0:
+                thigh_tgt = base_thigh - (0.55 + thigh_adj) * s
+                calf_tgt  = base_calf  - 0.50 * s
+            else:
+                thigh_tgt = base_thigh - (0.35 + thigh_adj) * s
+                calf_tgt  = base_calf
+            return thigh_tgt, calf_tgt
+
+        thigh_FL, calf_FL = leg_targets(phi_A, front=True,  steer_side=-steer)
+        thigh_FR, calf_FR = leg_targets(phi_B, front=True,  steer_side=steer)
+        thigh_RL, calf_RL = leg_targets(phi_B, front=False, steer_side=-steer)
+        thigh_RR, calf_RR = leg_targets(phi_A, front=False, steer_side=steer)
+
+        q_targets = self._default_dof_pos.copy()
+        # Hip differential correction maintains heading on centerline
+        q_targets[0] += steer
+        q_targets[1] += steer
+        q_targets[2] += steer
+        q_targets[3] += steer
+
+        q_targets[4] = thigh_FL; q_targets[5] = thigh_FR
+        q_targets[6] = thigh_RL; q_targets[7] = thigh_RR
+        q_targets[8] = calf_FL;  q_targets[9] = calf_FR
+        q_targets[10] = calf_RL; q_targets[11] = calf_RR
+
+        return (q_targets - self._default_dof_pos) / self.cfg.control.action_scale
+
+    def _compute_torques(self, action: np.ndarray) -> np.ndarray:
+        cfg = self.cfg.control
+        if getattr(cfg, "use_residual", False):
+            t = self._episode_steps * self.policy_dt
+            cpg_act = self._compute_cpg_action(t)
+            combined_action = cpg_act + action * getattr(cfg, "residual_scale", 0.4)
+        else:
+            combined_action = action
+
+        target = combined_action * cfg.action_scale + self._default_dof_pos
+        q = self._get_dof_pos()
+        dq = self._get_dof_vel()
+        torques = self._motor_kp * (target - q) - self._motor_kd * dq
+        return torques
+
+    # ------------------------------------------------------------------
+    # Rewards
+    # ------------------------------------------------------------------
+
+    def _reward_names(self) -> List[str]:
+        return [
+            "tracking_goal_vel",
+            "tracking_yaw",
+            "feet_air_time",
+            "alive",
+            "base_height",
+            "lin_vel_z",
+            "lin_vel_y",
+            "ang_vel_xy",
+            "ang_vel_z",
+            "orientation",
+            "dof_acc",
+            "action_rate",
+            "torques",
+            "collision",
+            "dof_error",
+        ]
+
+    def _compute_reward(self, action: np.ndarray) -> Tuple[float, dict]:
+        rc = self.cfg.reward
+        dt = self.policy_dt
+        ang_vel_world = self._get_base_ang_vel_world()
+        ang_vel_body = self._get_base_ang_vel_body()
+        proj_grav = self._get_projected_gravity()
+        dof_vel = self._get_dof_vel()
+        dof_pos = self._get_dof_pos()
+        base_pos = self._get_base_pos()
+
+        # 1. Forward velocity tracking along target vector (+x) (Extreme Parkour line 1226)
+        lin_vel_world = self._get_base_lin_vel_world()
+        _, _, yaw = self._get_roll_pitch_yaw()
+        fwd_vel = float(lin_vel_world[0])
+        cmd_x = self._cmd_vel_x
+        sigma = getattr(rc, "tracking_sigma", 0.25)
+        r_tracking = float(math.exp(-((fwd_vel - cmd_x) ** 2) / (sigma ** 2)))
+
+        # 2. Heading alignment tracking reward (Extreme Parkour paper line 1234)
+        r_yaw_tracking = float(math.exp(-abs(yaw) / 0.25))
+
+        # 3. Feet air time (rewards rhythmic swing and ground clearance)
+        contacts = np.zeros(4, dtype=bool)
+        for ci in range(self.data.ncon):
+            con = self.data.contact[ci]
+            for fi, fid in enumerate(self._ordered_foot_geom_ids):
+                if con.geom1 == fid or con.geom2 == fid:
+                    contacts[fi] = True
+
+        r_air_time = 0.0
+        for fi in range(4):
+            if not contacts[fi]:
+                self._feet_air_time[fi] += dt
+            else:
+                if not self._last_contacts[fi] and self._feet_air_time[fi] > 0.15:
+                    r_air_time += (self._feet_air_time[fi] - 0.15)
+                self._feet_air_time[fi] = 0.0
+        self._last_contacts = contacts.copy()
+
+        # 4. Base height maintenance
+        target_height = getattr(rc, "target_base_height", 0.26)
+        r_height = float(-((base_pos[2] - target_height) ** 2))
+
+        # 5. Alive reward
+        r_alive = 1.0
+
+        # 6. Stability & Regularisation penalties
+        r_lin_z = float(lin_vel_world[2] ** 2)
+        # Lateral velocity in body coordinates (penalizes crabbing / zig-zag drift)
+        lin_vel_body = quat_rotate_inverse(self._get_base_quat(), lin_vel_world)
+        r_lin_y = float(lin_vel_body[1] ** 2)
+
+        # Angular velocity penalties: roll/pitch and yaw rate oscillation
+        r_ang_xy = float(ang_vel_world[0] ** 2 + ang_vel_world[1] ** 2)
+        r_ang_z = float(ang_vel_body[2] ** 2)
+
+        r_orient = float(proj_grav[0] ** 2 + proj_grav[1] ** 2)
+        dof_acc = (dof_vel - self._last_dof_vel) / dt
+        r_dof_acc = float(np.sum(dof_acc ** 2))
+        r_act_rate = float(np.linalg.norm(action - self._last_action))
+        torques = self._compute_torques(action)
+        r_torques = float(np.sum(torques ** 2))
+        r_collision = self._count_penalised_contacts()
+        r_dof_err = float(np.sum((dof_pos - self._default_dof_pos) ** 2))
+
+        rew_dict = {
+            "tracking_goal_vel": r_tracking * rc.tracking_goal_vel * dt,
+            "tracking_yaw":      r_yaw_tracking * getattr(rc, "tracking_yaw", 0.5) * dt,
+            "feet_air_time":     r_air_time * getattr(rc, "feet_air_time", 1.5) * dt,
+            "alive":             r_alive * getattr(rc, "alive", 0.5) * dt,
+            "base_height":       r_height * abs(getattr(rc, "base_height", 10.0)) * dt,
+            "lin_vel_z":         r_lin_z * rc.lin_vel_z * dt,
+            "lin_vel_y":         r_lin_y * getattr(rc, "lin_vel_y", -0.5) * dt,
+            "ang_vel_xy":        r_ang_xy * rc.ang_vel_xy * dt,
+            "ang_vel_z":         r_ang_z * getattr(rc, "ang_vel_z", -0.05) * dt,
+            "orientation":       r_orient * rc.orientation * dt,
+            "dof_acc":           r_dof_acc * rc.dof_acc * dt,
+            "action_rate":       r_act_rate * rc.action_rate * dt,
+            "torques":           r_torques * rc.torques * dt,
+            "collision":         r_collision * rc.collision * dt,
+            "dof_error":         r_dof_err * rc.dof_error * dt,
+        }
+        total = sum(rew_dict.values())
+        return total, rew_dict
+
+    def _count_penalised_contacts(self) -> float:
+        count = 0
+        for ci in range(self.data.ncon):
+            contact = self.data.contact[ci]
+            for gid in (contact.geom1, contact.geom2):
+                if gid in self._penalised_geom_ids:
+                    count += 1
+                    break
+        return float(count)
+
+    # ------------------------------------------------------------------
+    # Termination
+    # ------------------------------------------------------------------
+
+    def _check_termination(self) -> Tuple[bool, dict]:
+        roll, pitch, _ = self._get_roll_pitch_yaw()
+        base_z = self._get_base_pos()[2]
+
+        roll_fail = abs(roll) > self.cfg.term.roll_limit
+        pitch_fail = abs(pitch) > self.cfg.term.pitch_limit
+        height_fail = base_z < self.cfg.term.height_min
+        timeout = self._episode_steps >= self.max_steps
+
+        done = roll_fail or pitch_fail or height_fail or timeout
+        info = {
+            "timeout": timeout,
+            "fell": roll_fail or pitch_fail or height_fail,
+            "roll": float(roll),
+            "pitch": float(pitch),
+            "base_height": float(base_z),
+        }
+        return done, info
+
+    # ------------------------------------------------------------------
+    # Domain Randomisation
+    # ------------------------------------------------------------------
+
+    def _init_dr_buffers(self):
+        self._motor_kp = self.cfg.control.stiffness * np.ones(self.num_dof)
+        self._motor_kd = self.cfg.control.damping * np.ones(self.num_dof)
+
+    def _resample_dr(self):
+        dr = self.cfg.domain_rand
+
+        if dr.randomize_motor_strength:
+            kp_factor = np.random.uniform(*dr.motor_strength_range)
+            kd_factor = np.random.uniform(*dr.motor_strength_range)
+        else:
+            kp_factor = kd_factor = 1.0
+        self._motor_kp = self.cfg.control.stiffness * kp_factor * np.ones(self.num_dof)
+        self._motor_kd = self.cfg.control.damping * kd_factor * np.ones(self.num_dof)
+
+        if dr.randomize_base_mass:
+            delta_mass = np.random.uniform(*dr.added_mass_range)
+            self.model.body_mass[self._trunk_body_id] = max(
+                0.1, self.model.body_mass[self._trunk_body_id] + delta_mass
+            )
+
+        if dr.randomize_friction:
+            friction = np.random.uniform(*dr.friction_range)
+            self.model.geom_friction[:, 0] = friction
+
+    def _apply_random_push(self):
+        max_vel = self.cfg.domain_rand.max_push_vel_xy
+        self.data.qvel[0] += np.random.uniform(-max_vel, max_vel)
+        self.data.qvel[1] += np.random.uniform(-max_vel, max_vel)
+
+    def _resample_command(self):
+        lo, hi = self.cfg.command.lin_vel_x_range
+        self._cmd_vel_x = np.random.uniform(lo, hi)
+
+    def render(self):
+        if self.renderer:
+            self.renderer.update_scene(self.data)
+            return self.renderer.render()
+        return None
+
+    def close(self):
+        if self.renderer:
+            self.renderer.close()

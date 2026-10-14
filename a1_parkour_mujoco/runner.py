@@ -108,6 +108,23 @@ class OnPolicyRunner:
 
         self.current_iter = 0
 
+        # Curriculum state (Path 1)
+        self.curriculum_cfg = getattr(self.env_cfg, "curriculum", None)
+        self.curriculum_enabled = (
+            self.curriculum_cfg.enabled if self.curriculum_cfg is not None else False
+        )
+        if self.curriculum_enabled:
+            self.current_vel_min = float(self.curriculum_cfg.initial_vel_x_range[0])
+            self.current_vel_max = float(self.curriculum_cfg.initial_vel_x_range[1])
+            self.target_vel_max  = float(self.curriculum_cfg.target_vel_x_max)
+            self.env.set_command_range(self.current_vel_min, self.current_vel_max)
+        else:
+            self.current_vel_min, self.current_vel_max = self.env_cfg.command.lin_vel_x_range
+            self.target_vel_max = self.current_vel_max
+
+        self.tracking_errors_recent: list = []
+        self.tracking_rews_recent: list = []
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -126,6 +143,8 @@ class OnPolicyRunner:
         print(f" device  : {self.device}")
         print(f" envs    : {self.env.num_envs}")
         print(f" max_iter: {max_iterations}")
+        if self.curriculum_enabled:
+            print(f" curric  : [{self.current_vel_min:.2f}, {self.current_vel_max:.2f}] -> {self.target_vel_max:.2f} m/s (step={self.curriculum_cfg.vel_step} m/s)")
         print(f"{'='*60}\n")
 
         start_time = time.time()
@@ -160,6 +179,16 @@ class OnPolicyRunner:
                 ep_len_buf += 1
                 rollout_rew_sum += rew.sum().item()
 
+                # Collect tracking metrics from infos for curriculum
+                for info in infos:
+                    if "tracking_error" in info:
+                        self.tracking_errors_recent.append(info["tracking_error"])
+                    if "tracking_rew" in info:
+                        self.tracking_rews_recent.append(info["tracking_rew"])
+                if len(self.tracking_rews_recent) > 1000:
+                    self.tracking_rews_recent = self.tracking_rews_recent[-1000:]
+                    self.tracking_errors_recent = self.tracking_errors_recent[-1000:]
+
                 # Log completed episodes
                 done_ids = done.nonzero(as_tuple=False).flatten()
                 if len(done_ids) > 0:
@@ -175,24 +204,59 @@ class OnPolicyRunner:
             self.actor_critic.train()
             loss_info = self.ppo.update()
 
+            # ── Curriculum update (Path 1) ───────────────────────────
+            mean_tracking_rew = (
+                float(np.mean(self.tracking_rews_recent[-400:]))
+                if self.tracking_rews_recent else 0.0
+            )
+            mean_tracking_err = (
+                float(np.mean(self.tracking_errors_recent[-400:]))
+                if self.tracking_errors_recent else 0.0
+            )
+
+            if (
+                self.curriculum_enabled
+                and iteration > 0
+                and iteration % self.curriculum_cfg.update_interval_iters == 0
+                and self.current_vel_max < self.target_vel_max
+            ):
+                ep_len_cur = float(np.mean(ep_lens_completed[-50:])) if ep_lens_completed else 0.0
+                if mean_tracking_rew >= self.curriculum_cfg.success_threshold and (
+                    ep_len_cur > 0.4 * self.env_cfg.max_episode_steps or len(ep_lens_completed) == 0
+                ):
+                    old_max = self.current_vel_max
+                    self.current_vel_max = round(
+                        min(self.target_vel_max, self.current_vel_max + self.curriculum_cfg.vel_step), 3
+                    )
+                    self.env.set_command_range(self.current_vel_min, self.current_vel_max)
+                    print(
+                        f"\n>>> [CURRICULUM ADVANCE @ iter {iteration}] "
+                        f"Target velocity range expanded: [{self.current_vel_min:.2f}, {old_max:.2f}] -> [{self.current_vel_min:.2f}, {self.current_vel_max:.2f}] m/s "
+                        f"(Score: {mean_tracking_rew:.2f} >= {self.curriculum_cfg.success_threshold:.2f})\n"
+                    )
+
             # ── Logging ─────────────────────────────────────────────
             iter_time = time.time() - iter_start
             elapsed   = time.time() - start_time
             step_rew_mean = rollout_rew_sum / (self.cfg.ppo.num_steps_per_env * self.env.num_envs)
 
             log_row = {
-                "iteration":     iteration,
-                "elapsed_s":     round(elapsed, 1),
-                "value_loss":    round(loss_info["value_loss"],     5),
-                "surrogate_loss":round(loss_info["surrogate_loss"], 5),
-                "entropy":       round(loss_info["entropy"],        5),
-                "learning_rate": loss_info["learning_rate"],
-                "step_rew_mean": round(step_rew_mean, 5),
-                "ep_rew_mean":   round(float(np.mean(ep_rews_completed[-100:])), 4)
-                                 if ep_rews_completed else round(step_rew_mean * 100, 3),
-                "ep_len_mean":   round(float(np.mean(ep_lens_completed[-100:])), 1)
-                                 if ep_lens_completed else 0.0,
-                "iter_time_s":   round(iter_time, 3),
+                "iteration":         iteration,
+                "elapsed_s":         round(elapsed, 1),
+                "cmd_vel_min":       round(self.current_vel_min, 2),
+                "cmd_vel_max":       round(self.current_vel_max, 2),
+                "tracking_rew_mean": round(mean_tracking_rew, 4),
+                "tracking_err_m_s":  round(mean_tracking_err, 4),
+                "value_loss":        round(loss_info["value_loss"],     5),
+                "surrogate_loss":    round(loss_info["surrogate_loss"], 5),
+                "entropy":           round(loss_info["entropy"],        5),
+                "learning_rate":     loss_info["learning_rate"],
+                "step_rew_mean":     round(step_rew_mean, 5),
+                "ep_rew_mean":       round(float(np.mean(ep_rews_completed[-100:])), 4)
+                                     if ep_rews_completed else round(step_rew_mean * 100, 3),
+                "ep_len_mean":       round(float(np.mean(ep_lens_completed[-100:])), 1)
+                                     if ep_lens_completed else 0.0,
+                "iter_time_s":       round(iter_time, 3),
             }
 
             self._write_csv(log_row)
@@ -200,12 +264,13 @@ class OnPolicyRunner:
             if iteration % 10 == 0:
                 print(
                     f"[{iteration:5d}/{max_iterations}] "
+                    f"vel=[{self.current_vel_min:.1f},{self.current_vel_max:.1f}] "
                     f"rew={log_row['ep_rew_mean']:+7.3f} "
                     f"(step={step_rew_mean:+.3f})  "
-                    f"len={log_row['ep_len_mean']:6.1f}  "
+                    f"trk_err={mean_tracking_err:.2f}m/s  "
+                    f"len={log_row['ep_len_mean']:5.1f}  "
                     f"vl={log_row['value_loss']:.4f}  "
                     f"sl={log_row['surrogate_loss']:.4f}  "
-                    f"lr={log_row['learning_rate']:.2e}  "
                     f"[{iter_time:.2f}s]"
                 )
 
@@ -221,10 +286,12 @@ class OnPolicyRunner:
 
     def save_checkpoint(self, iteration: int):
         ckpt = {
-            "iteration":    iteration,
-            "actor_critic": self.actor_critic.state_dict(),
-            "optimizer":    self.ppo.optimizer.state_dict(),
-            "learning_rate":self.ppo.learning_rate,
+            "iteration":       iteration,
+            "actor_critic":    self.actor_critic.state_dict(),
+            "optimizer":       self.ppo.optimizer.state_dict(),
+            "learning_rate":   self.ppo.learning_rate,
+            "current_vel_min": self.current_vel_min,
+            "current_vel_max": self.current_vel_max,
         }
         path = os.path.join(self.log_dir, f"ckpt_{iteration:06d}.pt")
         torch.save(ckpt, path)
@@ -239,6 +306,11 @@ class OnPolicyRunner:
         self.ppo.optimizer.load_state_dict(ckpt["optimizer"])
         self.ppo.learning_rate = ckpt.get("learning_rate", self.cfg.ppo.learning_rate)
         self.current_iter      = ckpt.get("iteration", 0) + 1
+        if "current_vel_max" in ckpt and self.curriculum_enabled:
+            self.current_vel_max = ckpt["current_vel_max"]
+            self.current_vel_min = ckpt.get("current_vel_min", self.current_vel_min)
+            self.env.set_command_range(self.current_vel_min, self.current_vel_max)
+            print(f"  [OK] Restored curriculum velocity range: [{self.current_vel_min:.2f}, {self.current_vel_max:.2f}] m/s")
         print(f"  [OK] Resumed from {path} (iter {self.current_iter})")
 
     # ------------------------------------------------------------------

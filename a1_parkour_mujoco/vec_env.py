@@ -57,6 +57,9 @@ def _worker(conn, cfg_dict: dict):
             if done:
                 obs = env.reset()  # auto-reset
             conn.send((obs, rew, done, info))
+        elif cmd == "set_command_range":
+            env.set_command_range(data[0], data[1])
+            conn.send(True)
         elif cmd == "close":
             env.close()
             break
@@ -178,6 +181,17 @@ class VecA1FlatEnv:
                 np.array(done_list, dtype=bool),
                 list(info_list),
             )
+
+    def set_command_range(self, lo: float, hi: float):
+        """Update velocity command range for all parallel environments."""
+        if self.in_process:
+            for env in self.envs:
+                env.set_command_range(lo, hi)
+        else:
+            for pc in self._parent_conns:
+                pc.send(("set_command_range", (lo, hi)))
+            for pc in self._parent_conns:
+                pc.recv()
 
     def close(self):
         if self.in_process:

@@ -75,7 +75,7 @@ class ControlConfig:
     # Residual RL over nominal gait generator (DeepMind / Walk These Ways)
     use_residual: bool = True
     residual_scale: float = 0.4
-    cpg_freq: float = 2.5
+    cpg_freq: float = 3.0
 
 
 @dataclass
@@ -97,7 +97,7 @@ class ObsConfig:
     # + gait clock [sin, cos] (2) + delta_yaw (1) = 46 dims
     n_proprio: int = 46
     use_gait_clock: bool = True
-    gait_freq: float = 2.5
+    gait_freq: float = 3.0
     include_delta_yaw: bool = True
 
     # Scales (match original paper / Isaac Gym config)
@@ -119,8 +119,19 @@ class ObsConfig:
 @dataclass
 class CommandConfig:
     """Velocity commands."""
-    lin_vel_x_range: Tuple[float, float] = (0.3, 1.5)   # [m/s]
-    resampling_time: float = 6.0                          # [s]
+    lin_vel_x_range: Tuple[float, float] = (0.2, 0.6)   # [m/s] Initial narrow range for curriculum start
+    resampling_time: float = 6.0                        # [s]
+
+
+@dataclass
+class CurriculumConfig:
+    """Velocity command curriculum parameters (Path 1)."""
+    enabled: bool = True
+    initial_vel_x_range: Tuple[float, float] = (0.2, 0.6)  # Starting range [m/s]
+    target_vel_x_max: float = 2.0                          # Final target top speed [m/s]
+    update_interval_iters: int = 15                        # Check performance every N iterations
+    success_threshold: float = 0.70                        # Tracking reward fraction to trigger advance
+    vel_step: float = 0.05                                 # Speed expansion step [m/s]
 
 
 @dataclass
@@ -180,7 +191,7 @@ class DomainRandConfig:
 @dataclass
 class EnvConfig:
     """High-level environment settings."""
-    num_envs: int = 1          # MuJoCo vectorised via separate models or threads
+    num_envs: int = 16         # Parallel environments for accelerated PPO rollouts
     episode_length_s: float = 20.0
 
 
@@ -192,6 +203,7 @@ class A1EnvConfig:
     init_state: InitStateConfig = field(default_factory=InitStateConfig)
     obs: ObsConfig          = field(default_factory=ObsConfig)
     command: CommandConfig  = field(default_factory=CommandConfig)
+    curriculum: CurriculumConfig = field(default_factory=CurriculumConfig)
     reward: RewardConfig    = field(default_factory=RewardConfig)
     term: TerminationConfig = field(default_factory=TerminationConfig)
     domain_rand: DomainRandConfig = field(default_factory=DomainRandConfig)

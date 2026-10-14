@@ -94,6 +94,7 @@ class A1FlatEnv:
         self._episode_steps = 0
         self._cmd_vel_x = 0.5
         self._push_countdown = 0
+        self._command_countdown = 0
         self._feet_air_time = np.zeros(4, dtype=np.float64)
         self._last_contacts = np.ones(4, dtype=bool)
 
@@ -191,6 +192,7 @@ class A1FlatEnv:
         self._last_contacts[:] = True
         self._episode_sums = {k: 0.0 for k in self._reward_names()}
         self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
+        self._command_countdown = int(self.cfg.command.resampling_time / self.policy_dt)
 
         self._resample_command()
 
@@ -221,6 +223,12 @@ class A1FlatEnv:
             self._apply_random_push()
             self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
 
+        # Periodic velocity command resampling (ETH Legged Gym / Walk These Ways)
+        self._command_countdown -= 1
+        if self._command_countdown <= 0:
+            self._resample_command()
+            self._command_countdown = int(self.cfg.command.resampling_time / self.policy_dt)
+
         # Reward
         reward, rew_dict = self._compute_reward(action)
         for k, v in rew_dict.items():
@@ -244,6 +252,10 @@ class A1FlatEnv:
         info = {
             "reward_breakdown": rew_dict,
             "episode_sums": self._episode_sums.copy(),
+            "fwd_vel": float(self._get_base_lin_vel_world()[0]),
+            "cmd_vel_x": float(self._cmd_vel_x),
+            "tracking_error": float(abs(self._get_base_lin_vel_world()[0] - self._cmd_vel_x)),
+            "tracking_rew": float(rew_dict.get("tracking_goal_vel", 0.0) / (self.cfg.reward.tracking_goal_vel * self.policy_dt + 1e-6)),
             **term_info,
         }
 
@@ -340,15 +352,18 @@ class A1FlatEnv:
         # Hips remain locked at nominal trapezoidal stance (+/-0.1 rad) to avoid roll disturbances.
         steer = float(np.clip(0.08 * yaw + 0.04 * lat_y, -0.05, 0.05))
 
+        # Dynamic stride amplitude scaling based on commanded speed (Margolis & Agrawal 2023)
+        stride_scale = float(np.clip(self._cmd_vel_x / 0.5, 0.6, 1.6))
+
         def leg_targets(phi: float, front: bool, steer_side: float):
             s = math.sin(phi)
             base_thigh = 0.76 if front else 0.96
             base_calf  = -1.50
             if s > 0:
-                thigh_tgt = base_thigh - (0.50 + steer_side) * s
-                calf_tgt  = base_calf  - 0.45 * s
+                thigh_tgt = base_thigh - (0.50 * stride_scale + steer_side) * s
+                calf_tgt  = base_calf  - 0.45 * stride_scale * s
             else:
-                thigh_tgt = base_thigh - 0.30 * s
+                thigh_tgt = base_thigh - 0.30 * stride_scale * s
                 calf_tgt  = base_calf
             return thigh_tgt, calf_tgt
 
@@ -559,6 +574,11 @@ class A1FlatEnv:
     def _resample_command(self):
         lo, hi = self.cfg.command.lin_vel_x_range
         self._cmd_vel_x = np.random.uniform(lo, hi)
+
+    def set_command_range(self, lo: float, hi: float):
+        """Update velocity command range for curriculum learning."""
+        self.cfg.command.lin_vel_x_range = (float(lo), float(hi))
+        self._cmd_vel_x = float(np.clip(self._cmd_vel_x, lo, hi))
 
     def render(self):
         if self.renderer:

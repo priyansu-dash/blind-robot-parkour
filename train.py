@@ -38,9 +38,15 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--experiment", type=str,   default="a1_flat_walk")
     p.add_argument("--model_path", type=str,   default="assets/a1/a1.xml")
     p.add_argument("--log_dir",    type=str,   default="logs")
-    p.add_argument("--debug",      action="store_true")
-    p.add_argument("--no_dr",      action="store_true",
+    p.add_argument("--debug",          action="store_true")
+    p.add_argument("--no_dr",          action="store_true",
                    help="Disable domain randomisation")
+    p.add_argument("--no_curriculum",  action="store_true",
+                   help="Disable velocity command curriculum")
+    p.add_argument("--target_vel",     type=float, default=2.0,
+                   help="Maximum target velocity for curriculum (default: 2.0 m/s)")
+    p.add_argument("--cpg_freq",       type=float, default=3.0,
+                   help="Nominal CPG stepping frequency in Hz (default: 3.0)")
     return p.parse_args()
 
 
@@ -67,6 +73,13 @@ def train(args: argparse.Namespace):
     # ------------------------------------------------------------------
     env_cfg = A1EnvConfig()
     env_cfg.model_path = args.model_path
+    env_cfg.control.cpg_freq = args.cpg_freq
+    env_cfg.obs.gait_freq = args.cpg_freq
+
+    if args.no_curriculum:
+        env_cfg.curriculum.enabled = False
+    else:
+        env_cfg.curriculum.target_vel_x_max = args.target_vel
 
     if args.no_dr:
         env_cfg.domain_rand.randomize_friction       = False

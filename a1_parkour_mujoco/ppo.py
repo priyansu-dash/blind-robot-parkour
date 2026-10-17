@@ -226,7 +226,7 @@ class PPO:
         if self.schedule == "adaptive" and self.desired_kl is not None:
             avg_kl = mean_kl / n
             if avg_kl > self.desired_kl * 2.0:
-                self.learning_rate = max(1e-5, self.learning_rate / 1.5)
+                self.learning_rate = max(5e-5, self.learning_rate / 1.5)
             elif 0.0 < avg_kl < self.desired_kl / 2.0:
                 self.learning_rate = min(1e-2, self.learning_rate * 1.5)
             for pg in self.optimizer.param_groups:

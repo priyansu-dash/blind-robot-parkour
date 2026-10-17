@@ -234,14 +234,17 @@ class A1FlatEnv:
         for k, v in rew_dict.items():
             self._episode_sums[k] = self._episode_sums.get(k, 0.0) + v
 
-        # Termination
+        # Termination penalty (applied strictly on fall, NOT on timeout)
         done, term_info = self._check_termination()
-        if done:
-            rew_dict["termination"] = -1.0
-            reward -= 1.0
+        fall_penalty = 0.0
+        if done and term_info.get("fell", False):
+            fall_penalty = -10.0
+            rew_dict["termination"] = fall_penalty
 
         if self.cfg.reward.only_positive_rewards:
             reward = max(0.0, reward)
+
+        reward += fall_penalty
 
         obs = self._compute_obs()
 

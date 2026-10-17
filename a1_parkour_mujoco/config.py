@@ -144,8 +144,8 @@ class RewardConfig:
 
     # Gait shaping (ETH Rudin et al. / Walk These Ways)
     feet_air_time: float      = 1.5
-    alive: float              = 0.5
-    base_height: float        = -10.0
+    alive: float              = 3.0     # boosted from 0.5 to keep step returns healthy and prevent policy suicide
+    base_height: float        = -15.0
     target_base_height: float = 0.26
 
     # Stability / regularization (Anti-zigzag & heading stabilization)
@@ -160,7 +160,7 @@ class RewardConfig:
     collision: float          = -10.0
     dof_error: float          = -0.02
 
-    only_positive_rewards: bool = False
+    only_positive_rewards: bool = True
 
 
 @dataclass
@@ -245,7 +245,7 @@ class PPOConfig:
     num_mini_batches: int     = 4
     learning_rate: float      = 2e-4
     schedule: str             = "adaptive"
-    desired_kl: float         = 0.01
+    desired_kl: float         = 0.02
     # Loss coefficients
     value_loss_coef: float    = 1.0
     entropy_coef: float       = 0.01

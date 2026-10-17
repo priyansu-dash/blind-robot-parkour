@@ -221,7 +221,10 @@ class OnPolicyRunner:
                 and self.current_vel_max < self.target_vel_max
             ):
                 ep_len_cur = float(np.mean(ep_lens_completed[-50:])) if ep_lens_completed else 0.0
-                if mean_tracking_rew >= self.curriculum_cfg.success_threshold and (
+                if (
+                    mean_tracking_rew >= self.curriculum_cfg.success_threshold
+                    or (mean_tracking_err > 0 and mean_tracking_err < 0.22)
+                ) and (
                     ep_len_cur > 0.4 * self.env_cfg.max_episode_steps or len(ep_lens_completed) == 0
                 ):
                     old_max = self.current_vel_max
@@ -232,7 +235,7 @@ class OnPolicyRunner:
                     print(
                         f"\n>>> [CURRICULUM ADVANCE @ iter {iteration}] "
                         f"Target velocity range expanded: [{self.current_vel_min:.2f}, {old_max:.2f}] -> [{self.current_vel_min:.2f}, {self.current_vel_max:.2f}] m/s "
-                        f"(Score: {mean_tracking_rew:.2f} >= {self.curriculum_cfg.success_threshold:.2f})\n"
+                        f"(Score: {mean_tracking_rew:.2f}, Err: {mean_tracking_err:.2f} m/s)\n"
                     )
 
             # ── Logging ─────────────────────────────────────────────

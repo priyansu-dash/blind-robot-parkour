@@ -119,7 +119,7 @@ class ObsConfig:
 @dataclass
 class CommandConfig:
     """Velocity commands."""
-    lin_vel_x_range: Tuple[float, float] = (0.2, 0.6)   # [m/s] Initial narrow range for curriculum start
+    lin_vel_x_range: Tuple[float, float] = (0.4, 0.8)   # [m/s] Initial dynamic range for curriculum start
     resampling_time: float = 6.0                        # [s]
 
 
@@ -127,10 +127,10 @@ class CommandConfig:
 class CurriculumConfig:
     """Velocity command curriculum parameters (Path 1)."""
     enabled: bool = True
-    initial_vel_x_range: Tuple[float, float] = (0.2, 0.6)  # Starting range [m/s]
+    initial_vel_x_range: Tuple[float, float] = (0.4, 0.8)  # Starting range [m/s]
     target_vel_x_max: float = 2.0                          # Final target top speed [m/s]
     update_interval_iters: int = 15                        # Check performance every N iterations
-    success_threshold: float = 0.70                        # Tracking reward fraction to trigger advance
+    success_threshold: float = 0.45                        # Empirically tuned tracking reward threshold
     vel_step: float = 0.05                                 # Speed expansion step [m/s]
 
 

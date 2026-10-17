@@ -39,6 +39,7 @@ class PPO:
         value_loss_coef: float      = 1.0,
         entropy_coef: float         = 0.01,
         learning_rate: float        = 2e-4,
+        weight_decay: float         = 1e-4,
         max_grad_norm: float        = 1.0,
         use_clipped_value_loss: bool = True,
         schedule: str               = "adaptive",
@@ -51,7 +52,7 @@ class PPO:
 
         self.actor_critic         = actor_critic.to(device)
         self.optimizer            = optim.Adam(
-            actor_critic.parameters(), lr=learning_rate
+            actor_critic.parameters(), lr=learning_rate, weight_decay=weight_decay
         )
         self.learning_rate        = learning_rate
         self.clip_param           = clip_param

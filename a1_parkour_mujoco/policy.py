@@ -118,7 +118,8 @@ class ActorCritic(nn.Module):
     # ------------------------------------------------------------------
 
     def _update_distribution(self, obs: torch.Tensor):
-        mean = self.actor(obs)
+        raw = self.actor(obs)
+        mean = torch.tanh(raw) * 2.0
         std  = self.log_std.exp().expand_as(mean)
         self.distribution = Normal(mean, std)
 
@@ -129,7 +130,7 @@ class ActorCritic(nn.Module):
 
     def act_inference(self, obs: torch.Tensor, **kwargs) -> torch.Tensor:
         """Return the deterministic action mean (for evaluation)."""
-        return self.actor(obs)
+        return torch.tanh(self.actor(obs)) * 2.0
 
     def get_actions_log_prob(self, actions: torch.Tensor) -> torch.Tensor:
         return self.distribution.log_prob(actions).sum(dim=-1)

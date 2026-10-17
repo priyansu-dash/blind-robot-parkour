@@ -14,6 +14,7 @@ This folder contains detailed transition logs and research documentation for eac
 | [`transition_iter9.md`](transition_iter9.md) | Iteration 9 & 10 | 3000-iter curriculum run analysis + "Policy Suicide" diagnosis |
 | [`transition_iter10.md`](transition_iter10.md) | Iteration 10 & 11 | Suicide bug elimination, 4000-iter run results & curriculum stalling resolution |
 | [`transition_iter12.md`](transition_iter12.md) | Iteration 12 | Action divergence post-mortem: unconstrained output layer explosion to ±223 |
+| [`transition_iter13.md`](transition_iter13.md) | Iteration 13 | Full system post-mortem (6 root causes) + 5-fix plan for V4 |
 
 ---
 
@@ -32,6 +33,7 @@ Iter 9   →  Level A training (16 envs + curriculum) — Iter 200 reached 0.42 
 Iter 10  →  Policy suicide collapse diagnosed (-1.5 rew > -70.6 rew)
 Iter 11  →  Reward rebalancing applied: Iter 400 stable walk (+1.63m in 6s), positive rew (+49.0)
 Iter 12  →  Action divergence diagnosed: linear actor exploded to ±223, saturating joints
+Iter 13  →  Full post-mortem: 6 root causes identified. 5-fix plan written. V4 ready to implement.
 ```
 
 ---
@@ -61,11 +63,13 @@ git checkout <tag-name>
 
 ---
 
-## Next Immediate Steps
+## Next Immediate Steps (V4)
 
-1. **Increase CPG frequency** from 2.5 Hz → 3.0–3.5 Hz for immediate speed gain
-2. **Implement Gaussian velocity tracking reward** in `config.py`
-3. **Add velocity curriculum** to `train.py`
-4. **Parallelize environments** for faster PPO training
+See [`transition_iter13.md`](transition_iter13.md) for the full 5-fix plan.
 
-See [`transition_iter8.md`](transition_iter8.md) for the full research roadmap.
+1. **Fix 1:** Add `tanh × 2.0` squashing to actor output in `policy.py` (unbounded divergence fix)
+2. **Fix 2:** Add `action_magnitude` penalty `−0.01 × ||a||²` in `env.py` / `config.py`
+3. **Fix 3:** Add `weight_decay=1e-4` to Adam optimizer in `ppo.py`
+4. **Fix 4:** Recalibrate curriculum threshold to `0.18` and alive threshold to `15%` in `config.py`/`runner.py`
+5. **Fix 5:** Reduce `residual_scale` from `0.4` → `0.25` to protect CPG
+6. **Run V4:** `python train.py --num_envs 16 --max_iter 4000 --experiment a1_speed_curriculum_v4`

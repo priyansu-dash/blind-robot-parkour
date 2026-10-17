@@ -74,7 +74,7 @@ class ControlConfig:
     torque_limit: float = 33.5
     # Residual RL over nominal gait generator (DeepMind / Walk These Ways)
     use_residual: bool = True
-    residual_scale: float = 0.4
+    residual_scale: float = 0.25
     cpg_freq: float = 3.0
 
 
@@ -129,8 +129,8 @@ class CurriculumConfig:
     enabled: bool = True
     initial_vel_x_range: Tuple[float, float] = (0.4, 0.8)  # Starting range [m/s]
     target_vel_x_max: float = 2.0                          # Final target top speed [m/s]
-    update_interval_iters: int = 15                        # Check performance every N iterations
-    success_threshold: float = 0.45                        # Empirically tuned tracking reward threshold
+    update_interval_iters: int = 50                        # Check performance every N iterations (calibrated for v4)
+    success_threshold: float = 0.18                        # Empirically tuned tracking reward threshold (calibrated for v4)
     vel_step: float = 0.05                                 # Speed expansion step [m/s]
 
 
@@ -156,6 +156,7 @@ class RewardConfig:
     orientation: float        = -1.0
     dof_acc: float            = -2.5e-7
     action_rate: float        = -0.05
+    action_magnitude: float   = -0.01
     torques: float            = -1e-5
     collision: float          = -10.0
     dof_error: float          = -0.02
@@ -244,6 +245,7 @@ class PPOConfig:
     num_learning_epochs: int  = 5
     num_mini_batches: int     = 4
     learning_rate: float      = 2e-4
+    weight_decay: float       = 1e-4
     schedule: str             = "adaptive"
     desired_kl: float         = 0.02
     # Loss coefficients

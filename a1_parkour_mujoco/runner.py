@@ -87,6 +87,7 @@ class OnPolicyRunner:
             value_loss_coef       = ppo_cfg.value_loss_coef,
             entropy_coef          = ppo_cfg.entropy_coef,
             learning_rate         = ppo_cfg.learning_rate,
+            weight_decay          = getattr(ppo_cfg, "weight_decay", 1e-4),
             max_grad_norm         = ppo_cfg.max_grad_norm,
             use_clipped_value_loss= ppo_cfg.use_clipped_value_loss,
             schedule              = ppo_cfg.schedule,
@@ -225,7 +226,7 @@ class OnPolicyRunner:
                     mean_tracking_rew >= self.curriculum_cfg.success_threshold
                     or (mean_tracking_err > 0 and mean_tracking_err < 0.22)
                 ) and (
-                    ep_len_cur > 0.4 * self.env_cfg.max_episode_steps or len(ep_lens_completed) == 0
+                    ep_len_cur > 0.15 * self.env_cfg.max_episode_steps or len(ep_lens_completed) == 0
                 ):
                     old_max = self.current_vel_max
                     self.current_vel_max = round(

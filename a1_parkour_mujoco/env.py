@@ -389,7 +389,7 @@ class A1FlatEnv:
         if getattr(cfg, "use_residual", False):
             t = self._episode_steps * self.policy_dt
             cpg_act = self._compute_cpg_action(t)
-            combined_action = cpg_act + action * getattr(cfg, "residual_scale", 0.4)
+            combined_action = cpg_act + action * getattr(cfg, "residual_scale", 0.25)
         else:
             combined_action = action
 
@@ -417,6 +417,7 @@ class A1FlatEnv:
             "orientation",
             "dof_acc",
             "action_rate",
+            "action_magnitude",
             "torques",
             "collision",
             "dof_error",
@@ -482,6 +483,7 @@ class A1FlatEnv:
         dof_acc = (dof_vel - self._last_dof_vel) / dt
         r_dof_acc = float(np.sum(dof_acc ** 2))
         r_act_rate = float(np.linalg.norm(action - self._last_action))
+        r_action_mag = float(np.sum(action ** 2))
         torques = self._compute_torques(action)
         r_torques = float(np.sum(torques ** 2))
         r_collision = self._count_penalised_contacts()
@@ -500,6 +502,7 @@ class A1FlatEnv:
             "orientation":       r_orient * rc.orientation * dt,
             "dof_acc":           r_dof_acc * rc.dof_acc * dt,
             "action_rate":       r_act_rate * rc.action_rate * dt,
+            "action_magnitude":  r_action_mag * getattr(rc, "action_magnitude", -0.01) * dt,
             "torques":           r_torques * rc.torques * dt,
             "collision":         r_collision * rc.collision * dt,
             "dof_error":         r_dof_err * rc.dof_error * dt,

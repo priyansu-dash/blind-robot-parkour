@@ -124,9 +124,10 @@ class ActorCritic(nn.Module):
         self.distribution = Normal(mean, std)
 
     def act(self, obs: torch.Tensor, **kwargs) -> torch.Tensor:
-        """Sample an action from the current policy."""
+        """Sample an action from the current policy, bounded to exploration limits."""
         self._update_distribution(obs)
-        return self.distribution.sample()
+        sample = self.distribution.sample()
+        return torch.clamp(sample, -2.0, 2.0)
 
     def act_inference(self, obs: torch.Tensor, **kwargs) -> torch.Tensor:
         """Return the deterministic action mean (for evaluation)."""

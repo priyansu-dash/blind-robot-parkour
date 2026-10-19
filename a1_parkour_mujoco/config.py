@@ -170,6 +170,7 @@ class TerminationConfig:
     roll_limit: float  = 1.5    # [rad] — fall detection
     pitch_limit: float = 1.5    # [rad]
     height_min: float  = 0.15   # [m] — too close to ground
+    yaw_limit: float   = 1.57   # [rad] ~90 deg heading deviation limit
 
 
 @dataclass

@@ -133,6 +133,7 @@ class A1FlatEnv:
         self._trunk_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "trunk")
         if self._trunk_body_id < 0:
             self._trunk_body_id = 1
+        self._default_trunk_mass = float(self.model.body_mass[self._trunk_body_id])
 
         # Penalised geoms (anything on trunk, hip, thigh, calf)
         self._penalised_geom_ids = set()
@@ -433,13 +434,16 @@ class A1FlatEnv:
         dof_pos = self._get_dof_pos()
         base_pos = self._get_base_pos()
 
-        # 1. Forward velocity tracking along target vector (+x) (Extreme Parkour line 1226)
+        # 1. Forward velocity tracking along robot heading (Extreme Parkour line 1226)
         lin_vel_world = self._get_base_lin_vel_world()
         _, _, yaw = self._get_roll_pitch_yaw()
-        fwd_vel = float(lin_vel_world[0])
+        # Project forward velocity along heading
+        fwd_vel = float(lin_vel_world[0] * math.cos(yaw) + lin_vel_world[1] * math.sin(yaw))
         cmd_x = self._cmd_vel_x
         sigma = getattr(rc, "tracking_sigma", 0.25)
-        r_tracking = float(math.exp(-((fwd_vel - cmd_x) ** 2) / (sigma ** 2)))
+        # Heading-conditioned tracking reward: gate by forward facing (zero if backward)
+        heading_gate = max(0.0, math.cos(yaw))
+        r_tracking = float(math.exp(-((fwd_vel - cmd_x) ** 2) / (sigma ** 2))) * heading_gate
 
         # 2. Heading alignment tracking reward (Extreme Parkour paper line 1234)
         r_yaw_tracking = float(math.exp(-abs(yaw) / 0.25))
@@ -525,20 +529,23 @@ class A1FlatEnv:
     # ------------------------------------------------------------------
 
     def _check_termination(self) -> Tuple[bool, dict]:
-        roll, pitch, _ = self._get_roll_pitch_yaw()
+        roll, pitch, yaw = self._get_roll_pitch_yaw()
         base_z = self._get_base_pos()[2]
 
         roll_fail = abs(roll) > self.cfg.term.roll_limit
         pitch_fail = abs(pitch) > self.cfg.term.pitch_limit
+        yaw_limit = getattr(self.cfg.term, "yaw_limit", 1.57)
+        yaw_fail = abs(yaw) > yaw_limit
         height_fail = base_z < self.cfg.term.height_min
         timeout = self._episode_steps >= self.max_steps
 
-        done = roll_fail or pitch_fail or height_fail or timeout
+        done = roll_fail or pitch_fail or height_fail or timeout or yaw_fail
         info = {
             "timeout": timeout,
-            "fell": roll_fail or pitch_fail or height_fail,
+            "fell": roll_fail or pitch_fail or height_fail or yaw_fail,
             "roll": float(roll),
             "pitch": float(pitch),
+            "yaw": float(yaw),
             "base_height": float(base_z),
         }
         return done, info
@@ -563,9 +570,9 @@ class A1FlatEnv:
         self._motor_kd = self.cfg.control.damping * kd_factor * np.ones(self.num_dof)
 
         if dr.randomize_base_mass:
-            delta_mass = np.random.uniform(*dr.added_mass_range)
+            delta_mass = np.random.uniform(*dr.added_range_mass if hasattr(dr, "added_range_mass") else dr.added_mass_range)
             self.model.body_mass[self._trunk_body_id] = max(
-                0.1, self.model.body_mass[self._trunk_body_id] + delta_mass
+                0.1, self._default_trunk_mass + delta_mass
             )
 
         if dr.randomize_friction:

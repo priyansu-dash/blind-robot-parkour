@@ -14,7 +14,8 @@ This folder contains detailed transition logs and research documentation for eac
 | [`transition_iter9.md`](transition_iter9.md) | Iteration 9 & 10 | 3000-iter curriculum run analysis + "Policy Suicide" diagnosis |
 | [`transition_iter10.md`](transition_iter10.md) | Iteration 10 & 11 | Suicide bug elimination, 4000-iter run results & curriculum stalling resolution |
 | [`transition_iter12.md`](transition_iter12.md) | Iteration 12 | Action divergence post-mortem: unconstrained output layer explosion to ±223 |
-| [`transition_iter13.md`](transition_iter13.md) | Iteration 13 | Full system post-mortem (6 root causes) + 5-fix plan for V4 |
+| [`transition_iter13.md`](transition_iter13.md) | Iteration 13 | Full system post-mortem (8 root causes) + 5-fix plan for V4 |
+| [`transition_iter14.md`](transition_iter14.md) | Iteration 14 | V4 4,000-iter results: 0% physical collapse, [0.4, 2.0] m/s curriculum complete |
 
 ---
 
@@ -33,7 +34,8 @@ Iter 9   →  Level A training (16 envs + curriculum) — Iter 200 reached 0.42 
 Iter 10  →  Policy suicide collapse diagnosed (-1.5 rew > -70.6 rew)
 Iter 11  →  Reward rebalancing applied: Iter 400 stable walk (+1.63m in 6s), positive rew (+49.0)
 Iter 12  →  Action divergence diagnosed: linear actor exploded to ±223, saturating joints
-Iter 13  →  Full post-mortem: 6 root causes identified. 5-fix plan written. V4 ready to implement.
+Iter 13  →  Full post-mortem: 8 root causes identified. V4 architecture & physics fixes deployed.
+Iter 14  →  V4 training complete: 0% physical collapse, full [0.4, 2.0] m/s curriculum unlocked!
 ```
 
 ---

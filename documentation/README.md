@@ -16,6 +16,7 @@ This folder contains detailed transition logs and research documentation for eac
 | [`transition_iter12.md`](transition_iter12.md) | Iteration 12 | Action divergence post-mortem: unconstrained output layer explosion to ±223 |
 | [`transition_iter13.md`](transition_iter13.md) | Iteration 13 | Full system post-mortem (8 root causes) + 5-fix plan for V4 |
 | [`transition_iter14.md`](transition_iter14.md) | Iteration 14 | V4 4,000-iter results: 0% physical collapse, [0.4, 2.0] m/s curriculum complete |
+| [`transition_iter15.md`](transition_iter15.md) | Iteration 15 | V4 8,000-iter convergence: 80% full survival, +76.1 peak rew, laser-straight yaw |
 
 ---
 
@@ -36,6 +37,7 @@ Iter 11  →  Reward rebalancing applied: Iter 400 stable walk (+1.63m in 6s), p
 Iter 12  →  Action divergence diagnosed: linear actor exploded to ±223, saturating joints
 Iter 13  →  Full post-mortem: 8 root causes identified. V4 architecture & physics fixes deployed.
 Iter 14  →  V4 training complete: 0% physical collapse, full [0.4, 2.0] m/s curriculum unlocked!
+Iter 15  →  V4 8,000-iter convergence: 80% 1,000-step survival, +76.1 peak rew, laser-straight yaw!
 ```
 
 ---

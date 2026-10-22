@@ -17,6 +17,7 @@ This folder contains detailed transition logs and research documentation for eac
 | [`transition_iter13.md`](transition_iter13.md) | Iteration 13 | Full system post-mortem (8 root causes) + 5-fix plan for V4 |
 | [`transition_iter14.md`](transition_iter14.md) | Iteration 14 | V4 4,000-iter results: 0% physical collapse, [0.4, 2.0] m/s curriculum complete |
 | [`transition_iter15.md`](transition_iter15.md) | Iteration 15 | V4 8,000-iter convergence: 80% full survival, +76.1 peak rew, laser-straight yaw |
+| [`transition_iter16.md`](transition_iter16.md) | Iteration 16 | 16,000-iter benchmark & champion selection: Phase 0/1 officially complete |
 
 ---
 
@@ -38,6 +39,7 @@ Iter 12  →  Action divergence diagnosed: linear actor exploded to ±223, satur
 Iter 13  →  Full post-mortem: 8 root causes identified. V4 architecture & physics fixes deployed.
 Iter 14  →  V4 training complete: 0% physical collapse, full [0.4, 2.0] m/s curriculum unlocked!
 Iter 15  →  V4 8,000-iter convergence: 80% 1,000-step survival, +76.1 peak rew, laser-straight yaw!
+Iter 16  →  16,000-iter benchmark: ckpt 7999 (precision) & ckpt 10000 (speed) crowned champions!
 ```
 
 ---
@@ -58,8 +60,11 @@ Iter 15  →  V4 8,000-iter convergence: 80% 1,000-step survival, +76.1 peak rew
 ## Git Checkpoints
 
 ```bash
-git tag iteration-7-baseline     # commit 35161cc — before hip-abduction experiment
-git tag checkpoint-it8-sagittal-trot  # commit 3e7ea28 — stable sagittal trot
+git tag iteration-7-baseline                      # commit 35161cc - before hip-abduction experiment
+git tag checkpoint-it8-sagittal-trot             # commit 3e7ea28 - stable sagittal trot
+git tag checkpoint-it14-v4-evaluation-complete   # commit 084499c - V4 4k results
+git tag checkpoint-it15-v4-8000-iter-complete    # commit d78d405 - V4 8k convergence
+git tag checkpoint-it16-16k-benchmark-complete   # Iteration 16 - 16k benchmark & champion selection
 
 # To roll back:
 git checkout <tag-name>
@@ -67,13 +72,11 @@ git checkout <tag-name>
 
 ---
 
-## Next Immediate Steps (V4)
+## Phase Status & Next Immediate Steps
 
-See [`transition_iter13.md`](transition_iter13.md) for the full 5-fix plan.
+* **Phase 0 (Physics & Joint Calibration):** 100% COMPLETE
+* **Phase 1 (Flat-Ground Locomotion & Speed Curriculum):** 100% COMPLETE (16,000 iterations evaluated)
+* **Champion Policy (Precision):** `logs/a1_speed_curriculum_v4/20261019_201436/ckpt_007999.pt` (0.66m drift, 70% 10-ep survival)
+* **Champion Policy (Speed):** `logs/a1_speed_curriculum_v4/20261021_153052/ckpt_010000.pt` (0.507 m/s, +69.1 max return)
+* **Next Phase:** **Level B (Parkour Obstacles, Box Jumps & Terrain Ramps)**
 
-1. **Fix 1:** Add `tanh × 2.0` squashing to actor output in `policy.py` (unbounded divergence fix)
-2. **Fix 2:** Add `action_magnitude` penalty `−0.01 × ||a||²` in `env.py` / `config.py`
-3. **Fix 3:** Add `weight_decay=1e-4` to Adam optimizer in `ppo.py`
-4. **Fix 4:** Recalibrate curriculum threshold to `0.18` and alive threshold to `15%` in `config.py`/`runner.py`
-5. **Fix 5:** Reduce `residual_scale` from `0.4` → `0.25` to protect CPG
-6. **Run V4:** `python train.py --num_envs 16 --max_iter 4000 --experiment a1_speed_curriculum_v4`

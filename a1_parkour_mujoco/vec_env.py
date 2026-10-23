@@ -20,6 +20,7 @@ Usage:
 """
 
 import multiprocessing as mp
+import copy
 from multiprocessing import Pipe
 from typing import List, Optional, Tuple
 import numpy as np
@@ -32,7 +33,7 @@ from .env import A1FlatEnv
 # Worker process target
 # ---------------------------------------------------------------------------
 
-def _worker(conn, cfg_dict: dict):
+def _worker(conn, cfg: A1EnvConfig):
     """
     Worker process: owns a single A1FlatEnv and responds to commands
     sent by the parent via a multiprocessing.Pipe.
@@ -42,9 +43,7 @@ def _worker(conn, cfg_dict: dict):
         ("step",   action)      → send (obs, rew, done, info)
         ("close",  None)        → break and exit
     """
-    # Rebuild cfg from dict (dataclasses aren't always pickle-safe in
-    # nested form, so we pass plain dicts and reconstruct).
-    cfg = A1EnvConfig(**{}) if not cfg_dict else _dict_to_cfg(cfg_dict)
+    cfg = copy.deepcopy(cfg)
     env = A1FlatEnv(cfg=cfg)
 
     while True:
@@ -55,6 +54,7 @@ def _worker(conn, cfg_dict: dict):
         elif cmd == "step":
             obs, rew, done, info = env.step(data)
             if done:
+                info["terminal_observation"] = obs.copy()
                 obs = env.reset()  # auto-reset
             conn.send((obs, rew, done, info))
         elif cmd == "set_command_range":
@@ -65,18 +65,6 @@ def _worker(conn, cfg_dict: dict):
             break
         else:
             raise ValueError(f"Unknown command: {cmd}")
-
-
-def _cfg_to_dict(cfg: A1EnvConfig) -> dict:
-    """Minimal serialisation: return the model_path and leave rest default."""
-    return {"model_path": cfg.model_path}
-
-
-def _dict_to_cfg(d: dict) -> A1EnvConfig:
-    cfg = A1EnvConfig()
-    if "model_path" in d:
-        cfg.model_path = d["model_path"]
-    return cfg
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +98,6 @@ class VecA1FlatEnv:
             self._parent_conns = None
             self._processes    = None
         else:
-            cfg_dict = _cfg_to_dict(self.cfg)
             probe = A1FlatEnv(cfg=self.cfg)
             self.obs_dim    = probe.observation_space_dim
             self.action_dim = probe.action_space_dim
@@ -122,7 +109,7 @@ class VecA1FlatEnv:
                 *[Pipe() for _ in range(num_envs)]
             )
             self._processes = [
-                ctx.Process(target=_worker, args=(wc, cfg_dict), daemon=True)
+                ctx.Process(target=_worker, args=(wc, self.cfg), daemon=True)
                 for wc in self._worker_conns
             ]
             for p in self._processes:
@@ -159,6 +146,7 @@ class VecA1FlatEnv:
             for i, env in enumerate(self.envs):
                 obs, rew, done, info = env.step(actions[i])
                 if done:
+                    info["terminal_observation"] = obs.copy()
                     obs = env.reset()
                 obs_list.append(obs)
                 rew_list.append(rew)

@@ -94,12 +94,11 @@ class RolloutStorage:
         """
         advantage = torch.zeros_like(last_value)
         for t in reversed(range(self.num_steps)):
+            next_non_terminal = (~self.dones[t]).float()
             if t == self.num_steps - 1:
-                next_non_terminal = (~self.dones[t]).float()
-                next_value        = last_value
+                next_value = last_value
             else:
-                next_non_terminal = (~self.dones[t + 1]).float()
-                next_value        = self.values[t + 1]
+                next_value = self.values[t + 1]
             # TD error
             delta = (
                 self.rewards[t]

@@ -79,7 +79,7 @@ def cpg_trot_action(
     If env is provided, uses active heading and lateral stabilization.
     """
     if env is not None:
-        return env._compute_cpg_action(t)
+        return env._compute_cpg_action()
 
     phi_A = 2.0 * math.pi * frequency * t
     phi_B = phi_A + math.pi
@@ -139,6 +139,7 @@ def run_interactive(
     checkpoint_path: str = None,
     model_path: str = "assets/a1/a1.xml",
     freq: float = 3.2,
+    cmd_vel: float = None,
 ):
     """Launch the native interactive MuJoCo 3D viewer window."""
     import mujoco.viewer
@@ -147,6 +148,10 @@ def run_interactive(
     cfg.model_path = model_path
     cfg.control.cpg_freq = freq
     cfg.domain_rand.push_robots = False
+    if cmd_vel is not None:
+        cfg.command.lin_vel_x_range = (cmd_vel, cmd_vel)
+        print(f"[simulate] Commanded velocity set to fixed: {cmd_vel:.2f} m/s")
+
     env = A1FlatEnv(cfg=cfg, render=False)
 
     policy = None
@@ -223,6 +228,7 @@ def record_simulation(
     checkpoint_path: str = None,
     model_path: str = "assets/a1/a1.xml",
     freq: float = 2.5,
+    cmd_vel: float = None,
 ):
     """Render frames offscreen and export an animated GIF."""
     from PIL import Image
@@ -239,6 +245,10 @@ def record_simulation(
     cfg.control.cpg_freq = freq
     cfg.domain_rand.push_robots = False
     cfg.obs.add_noise = False
+    if cmd_vel is not None:
+        cfg.command.lin_vel_x_range = (cmd_vel, cmd_vel)
+        print(f"[simulate] Commanded velocity set to fixed: {cmd_vel:.2f} m/s")
+
     env = A1FlatEnv(cfg=cfg, render=False)
 
     policy = None
@@ -330,6 +340,8 @@ if __name__ == "__main__":
     parser.add_argument("--fps",        type=int,   default=25)
     parser.add_argument("--freq",       type=float, default=2.5,
                         help="CPG step frequency [Hz] (e.g. 2.5 = normal, 3.0 = faster)")
+    parser.add_argument("--cmd_vel",    type=float, default=None,
+                        help="Commanded forward velocity [m/s] (e.g. 0.8, 1.0, 1.2)")
     args = parser.parse_args()
 
     if args.record:
@@ -340,6 +352,7 @@ if __name__ == "__main__":
             checkpoint_path=args.checkpoint,
             model_path=args.model_path,
             freq=args.freq,
+            cmd_vel=args.cmd_vel,
         )
     else:
         try:
@@ -347,6 +360,7 @@ if __name__ == "__main__":
                 checkpoint_path=args.checkpoint,
                 model_path=args.model_path,
                 freq=args.freq,
+                cmd_vel=args.cmd_vel,
             )
         except Exception as e:
             print(f"[simulate] Viewer failed ({e}). Falling back to recording...")
@@ -357,4 +371,5 @@ if __name__ == "__main__":
                 checkpoint_path=args.checkpoint,
                 model_path=args.model_path,
                 freq=args.freq,
+                cmd_vel=args.cmd_vel,
             )

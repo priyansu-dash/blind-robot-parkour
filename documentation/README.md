@@ -1,5 +1,12 @@
 # Documentation — Extreme Parkour MuJoCo
 
+## Current status — 23 October 2026
+
+Training correctness fixes are in place; see [audit](project_audit_2026-10-23.md) and [training readiness](training_readiness_2026-10-23.md).
+Historical completion labels below describe experiments, not a verified ability to track 2.0 m/s. A command curriculum reaching 2.0 m/s is distinct from achieved speed. Waypoints, terrain sensing, and obstacle traversal remain future milestones.
+
+Latest experiment: [Iteration 17](transition_iter17.md). Its historical checkpoint results require the matching environment implementation; corrected observations and gait phase change checkpoint behavior. Start the corrected training campaign from scratch.
+
 This folder contains detailed transition logs and research documentation for each experimental phase of the Extreme Parkour MuJoCo teacher policy project.
 
 ---
@@ -18,6 +25,8 @@ This folder contains detailed transition logs and research documentation for eac
 | [`transition_iter14.md`](transition_iter14.md) | Iteration 14 | V4 4,000-iter results: 0% physical collapse, [0.4, 2.0] m/s curriculum complete |
 | [`transition_iter15.md`](transition_iter15.md) | Iteration 15 | V4 8,000-iter convergence: 80% full survival, +76.1 peak rew, laser-straight yaw |
 | [`transition_iter16.md`](transition_iter16.md) | Iteration 16 | 16,000-iter benchmark & champion selection: Phase 0/1 officially complete |
+| [`transition_iter17.md`](transition_iter17.md) | Iteration 17 | Breakthrough speed uncapping: dynamic frequency, residual uncoupling, 1.47 m/s peak |
+| [`transition_iter18.md`](transition_iter18.md) | Iteration 18 | System-wide audit fixes: PPO ratio, GAE boundary mask, continuous phase, noise scaling |
 
 ---
 
@@ -40,6 +49,8 @@ Iter 13  →  Full post-mortem: 8 root causes identified. V4 architecture & phys
 Iter 14  →  V4 training complete: 0% physical collapse, full [0.4, 2.0] m/s curriculum unlocked!
 Iter 15  →  V4 8,000-iter convergence: 80% 1,000-step survival, +76.1 peak rew, laser-straight yaw!
 Iter 16  →  16,000-iter benchmark: ckpt 7999 (precision) & ckpt 10000 (speed) crowned champions!
+Iter 17  →  Speed uncapping: dynamic cadence + residual decoupling (peaks at 1.47 m/s)
+Iter 18  →  Audited RL mathematical integrity: GAE mask, PPO ratio == 1.0, continuous phase sync
 ```
 
 ---
@@ -75,8 +86,9 @@ git checkout <tag-name>
 ## Phase Status & Next Immediate Steps
 
 * **Phase 0 (Physics & Joint Calibration):** 100% COMPLETE
-* **Phase 1 (Flat-Ground Locomotion & Speed Curriculum):** 100% COMPLETE (16,000 iterations evaluated)
-* **Champion Policy (Precision):** `logs/a1_speed_curriculum_v4/20261019_201436/ckpt_007999.pt` (0.66m drift, 70% 10-ep survival)
-* **Champion Policy (Speed):** `logs/a1_speed_curriculum_v4/20261021_153052/ckpt_010000.pt` (0.507 m/s, +69.1 max return)
-* **Next Phase:** **Level B (Parkour Obstacles, Box Jumps & Terrain Ramps)**
+* **Phase 1 (Flat-Ground Locomotion Baseline):** 100% COMPLETE — Audited, mathematically verified, and benchmarked (Iteration 18).
+* **Grand Champion (Velocity Tracking):** [`logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt`](../logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt) — **1.018 m/s at 1.0 m/s command (±0.018 m/s error, 100% survival)**
+* **Sprint Burst Champion:** [`logs/a1_audit_fixed_v1/20261023_192535/ckpt_001000.pt`](../logs/a1_audit_fixed_v1/20261023_192535/ckpt_001000.pt) — **1.709 m/s sustained, 2.42 m/s peak speed (100% survival)**
+* **Precision Cruise Champion:** [`logs/a1_audit_fixed_v1/20261023_192535/ckpt_000800.pt`](../logs/a1_audit_fixed_v1/20261023_192535/ckpt_000800.pt) — **0.764 m/s at 0.8 m/s command (16.2° yaw fidelity, 100% survival)**
+* **Next Phase:** **Level B / Phase 2 (Waypoint navigation, terrain height scanning, box jumps & obstacle traversal)**
 

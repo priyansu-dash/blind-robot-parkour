@@ -62,6 +62,11 @@ class A1FlatEnv:
         self.model = mujoco.MjModel.from_xml_path(resolved_path)
         self.data = mujoco.MjData(self.model)
 
+        # Set physics timestep and gravity from config
+        if hasattr(self.cfg, "sim"):
+            self.model.opt.timestep = self.cfg.sim.dt
+            self.model.opt.gravity[:] = self.cfg.sim.gravity
+
         self.renderer = None
         if self._render:
             try:
@@ -92,11 +97,13 @@ class A1FlatEnv:
         self._last_torques = np.zeros(self.num_dof, dtype=np.float64)
         self._step_count = 0
         self._episode_steps = 0
+        self._phase = 0.0
         self._cmd_vel_x = 0.5
         self._push_countdown = 0
         self._command_countdown = 0
         self._feet_air_time = np.zeros(4, dtype=np.float64)
         self._last_contacts = np.ones(4, dtype=bool)
+        self._effective_freq = getattr(self.cfg.control, "cpg_freq", 3.0)
 
         self._episode_sums: Dict[str, float] = {}
 
@@ -180,7 +187,9 @@ class A1FlatEnv:
             size=self.num_dof,
         )
         self.data.qpos[self._dof_qpos_indices] = self._default_dof_pos + noise
-        self.data.qvel[:] = 0.0
+        self.data.qvel[:3] = np.array(getattr(self.cfg.init_state, "lin_vel", (0.0, 0.0, 0.0)), dtype=float)
+        self.data.qvel[3:6] = np.array(getattr(self.cfg.init_state, "ang_vel", (0.0, 0.0, 0.0)), dtype=float)
+        self.data.qvel[6:] = 0.0
 
         mujoco.mj_forward(self.model, self.data)
 
@@ -189,6 +198,7 @@ class A1FlatEnv:
         self._last_dof_vel = np.zeros(self.num_dof, dtype=np.float64)
         self._last_torques = np.zeros(self.num_dof, dtype=np.float64)
         self._episode_steps = 0
+        self._phase = 0.0
         self._feet_air_time[:] = 0.0
         self._last_contacts[:] = True
         self._episode_sums = {k: 0.0 for k in self._reward_names()}
@@ -218,27 +228,28 @@ class A1FlatEnv:
         self._episode_steps += 1
         self._step_count += 1
 
+        # Advance continuous gait phase accumulator
+        base_freq = getattr(self.cfg.control, "cpg_freq", 2.5)
+        freq = float(np.clip(base_freq + 1.5 * (self._cmd_vel_x / 2.0), base_freq, 4.5))
+        self._effective_freq = freq
+        self._phase = (self._phase + self._effective_freq * self.policy_dt) % 1.0
+
         # Periodic random push
         self._push_countdown -= 1
         if self._push_countdown <= 0 and self.cfg.domain_rand.push_robots:
             self._apply_random_push()
             self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
 
-        # Periodic velocity command resampling (ETH Legged Gym / Walk These Ways)
-        self._command_countdown -= 1
-        if self._command_countdown <= 0:
-            self._resample_command()
-            self._command_countdown = int(self.cfg.command.resampling_time / self.policy_dt)
-
-        # Reward
+        transition_cmd = float(self._cmd_vel_x)
+        # Reward evaluated on transition before command resampling
         reward, rew_dict = self._compute_reward(action)
         for k, v in rew_dict.items():
             self._episode_sums[k] = self._episode_sums.get(k, 0.0) + v
 
-        # Termination penalty (applied strictly on fall, NOT on timeout)
+        # Penalize task failures, including heading failures, but not timeouts.
         done, term_info = self._check_termination()
         fall_penalty = 0.0
-        if done and term_info.get("fell", False):
+        if done and (term_info.get("fell", False) or term_info.get("yaw_fail", False)):
             fall_penalty = -10.0
             rew_dict["termination"] = fall_penalty
 
@@ -247,18 +258,31 @@ class A1FlatEnv:
 
         reward += fall_penalty
 
-        obs = self._compute_obs()
+        # Periodic velocity command resampling for the NEXT transition
+        self._command_countdown -= 1
+        if self._command_countdown <= 0:
+            self._resample_command()
+            self._command_countdown = int(self.cfg.command.resampling_time / self.policy_dt)
 
+        # Update action and state history before computing next observation (s_{t+1})
         self._last_action = action.copy()
         self._last_dof_vel = self._get_dof_vel().copy()
         self._last_torques = torques.copy()
 
+        # Compute observation for the next step (now contains a_t as last_action)
+        obs = self._compute_obs()
+
+        lin_vel_world = self._get_base_lin_vel_world()
+        _, _, yaw = self._get_roll_pitch_yaw()
+        fwd_vel = float(lin_vel_world[0] * math.cos(yaw) + lin_vel_world[1] * math.sin(yaw))
+
         info = {
             "reward_breakdown": rew_dict,
             "episode_sums": self._episode_sums.copy(),
-            "fwd_vel": float(self._get_base_lin_vel_world()[0]),
-            "cmd_vel_x": float(self._cmd_vel_x),
-            "tracking_error": float(abs(self._get_base_lin_vel_world()[0] - self._cmd_vel_x)),
+            "fwd_vel": fwd_vel,
+            "cmd_vel_x": transition_cmd,
+            "next_cmd_vel_x": float(self._cmd_vel_x),
+            "tracking_error": float(abs(fwd_vel - transition_cmd)),
             "tracking_rew": float(rew_dict.get("tracking_goal_vel", 0.0) / (self.cfg.reward.tracking_goal_vel * self.policy_dt + 1e-6)),
             **term_info,
         }
@@ -312,8 +336,7 @@ class A1FlatEnv:
         parts = [ang_vel, proj_grav, dof_pos, dof_vel, last_act, cmd]
 
         if getattr(cfg, "use_gait_clock", True):
-            freq = getattr(cfg, "gait_freq", 2.5)
-            phase = (self._episode_steps * self.policy_dt * freq) % 1.0
+            phase = self._phase
             clock = np.array([
                 math.sin(2.0 * math.pi * phase),
                 math.cos(2.0 * math.pi * phase),
@@ -330,10 +353,10 @@ class A1FlatEnv:
 
         if cfg.add_noise:
             noise = np.zeros_like(obs)
-            noise[:3] = np.random.randn(3) * cfg.ang_vel_noise * cfg.noise_level
+            noise[:3] = np.random.randn(3) * cfg.ang_vel_noise * cfg.noise_level * cfg.ang_vel_scale
             noise[3:6] = np.random.randn(3) * cfg.gravity_noise * cfg.noise_level
-            noise[6:18] = np.random.randn(12) * cfg.dof_pos_noise * cfg.noise_level
-            noise[18:30] = np.random.randn(12) * cfg.dof_vel_noise * cfg.noise_level
+            noise[6:18] = np.random.randn(12) * cfg.dof_pos_noise * cfg.noise_level * cfg.dof_pos_scale
+            noise[18:30] = np.random.randn(12) * cfg.dof_vel_noise * cfg.noise_level * cfg.dof_vel_scale
             obs += noise
 
         return np.clip(obs, -cfg.clip_obs, cfg.clip_obs).astype(np.float32)
@@ -342,9 +365,8 @@ class A1FlatEnv:
     # PD Control
     # ------------------------------------------------------------------
 
-    def _compute_cpg_action(self, t: float) -> np.ndarray:
-        freq = getattr(self.cfg.control, "cpg_freq", 2.5)
-        phi_A = 2.0 * math.pi * freq * t
+    def _compute_cpg_action(self) -> np.ndarray:
+        phi_A = 2.0 * math.pi * self._phase
         phi_B = phi_A + math.pi
 
         roll, pitch, yaw = self._get_roll_pitch_yaw()
@@ -356,8 +378,8 @@ class A1FlatEnv:
         # Hips remain locked at nominal trapezoidal stance (+/-0.1 rad) to avoid roll disturbances.
         steer = float(np.clip(0.08 * yaw + 0.04 * lat_y, -0.05, 0.05))
 
-        # Dynamic stride amplitude scaling based on commanded speed (Margolis & Agrawal 2023)
-        stride_scale = float(np.clip(self._cmd_vel_x / 0.5, 0.6, 1.6))
+        # Fix 2 (Iter 17): Raise stride_scale cap from 1.6 -> 2.5 for higher-speed gaits
+        stride_scale = float(np.clip(self._cmd_vel_x / 0.5, 0.6, 2.5))
 
         def leg_targets(phi: float, front: bool, steer_side: float):
             s = math.sin(phi)
@@ -388,13 +410,17 @@ class A1FlatEnv:
     def _compute_torques(self, action: np.ndarray) -> np.ndarray:
         cfg = self.cfg.control
         if getattr(cfg, "use_residual", False):
-            t = self._episode_steps * self.policy_dt
-            cpg_act = self._compute_cpg_action(t)
-            combined_action = cpg_act + action * getattr(cfg, "residual_scale", 0.25)
+            cpg_act = self._compute_cpg_action()
+            # Fix 1 (Iter 17): Separate scaling paths for CPG and RL residual.
+            # CPG part: cpg_act * action_scale recovers the CPG joint targets.
+            # RL part: action * residual_scale is applied directly in radians,
+            # NOT multiplied by action_scale again (which was the double-scaling bug).
+            residual_scale = getattr(cfg, "residual_scale", 0.25)
+            target = (cpg_act * cfg.action_scale + self._default_dof_pos
+                      + action * residual_scale)
         else:
-            combined_action = action
+            target = action * cfg.action_scale + self._default_dof_pos
 
-        target = combined_action * cfg.action_scale + self._default_dof_pos
         q = self._get_dof_pos()
         dq = self._get_dof_vel()
         torques = self._motor_kp * (target - q) - self._motor_kd * dq
@@ -456,13 +482,18 @@ class A1FlatEnv:
                 if con.geom1 == fid or con.geom2 == fid:
                     contacts[fi] = True
 
+        # Fix 4 (Iter 17): Dynamic air-time threshold — scales with cadence
+        # so higher stepping frequencies (needed for speed) are not penalized.
+        # At 3.0 Hz: threshold = 0.133s.  At 4.5 Hz: threshold = 0.089s.
+        eff_freq = getattr(self, "_effective_freq", 3.0)
+        air_time_thresh = max(0.08, 0.4 / eff_freq)
         r_air_time = 0.0
         for fi in range(4):
             if not contacts[fi]:
                 self._feet_air_time[fi] += dt
             else:
-                if not self._last_contacts[fi] and self._feet_air_time[fi] > 0.15:
-                    r_air_time += (self._feet_air_time[fi] - 0.15)
+                if not self._last_contacts[fi] and self._feet_air_time[fi] > air_time_thresh:
+                    r_air_time += (self._feet_air_time[fi] - air_time_thresh)
                 self._feet_air_time[fi] = 0.0
         self._last_contacts = contacts.copy()
 
@@ -539,10 +570,14 @@ class A1FlatEnv:
         height_fail = base_z < self.cfg.term.height_min
         timeout = self._episode_steps >= self.max_steps
 
-        done = roll_fail or pitch_fail or height_fail or timeout or yaw_fail
+        fell = bool(roll_fail or pitch_fail or height_fail)
+        timeout = bool(self._episode_steps >= self.max_steps)
+        done = bool(fell or timeout or yaw_fail)
         info = {
-            "timeout": timeout,
-            "fell": roll_fail or pitch_fail or height_fail or yaw_fail,
+            "timeout": bool(timeout and not (fell or yaw_fail)),
+            "time_limit": bool(timeout),
+            "fell": fell,
+            "yaw_fail": bool(yaw_fail),
             "roll": float(roll),
             "pitch": float(pitch),
             "yaw": float(yaw),

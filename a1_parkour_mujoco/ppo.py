@@ -16,7 +16,7 @@ The update() method:
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from typing import Tuple
+from typing import Tuple, Optional
 
 from .policy import ActorCritic
 from .storage import RolloutStorage
@@ -111,17 +111,18 @@ class PPO:
         reward: torch.Tensor,
         done: torch.Tensor,
         timeout: torch.Tensor,
+        terminal_values: Optional[torch.Tensor] = None,
     ):
         """
         Store the transition in the rollout buffer.
-        Call right after env.step(), before the next act().
-
-        timeout : bool tensor indicating time-limit termination
-                  (value bootstrapping, as in the original code)
+        obs : the pre-action observation at which action and value were computed (s_t).
+        terminal_values : V(s_{t+1}) for environments that timed out.
         """
         last = self._last
-        # Bootstrap on time-outs: add discounted value to the reward
-        reward_boosted = reward + self.gamma * last["value"] * timeout.float()
+        if terminal_values is not None:
+            reward_boosted = reward + self.gamma * terminal_values * timeout.float()
+        else:
+            reward_boosted = reward
 
         self.storage.add_transition(
             obs         = obs,

@@ -174,7 +174,25 @@ class OnPolicyRunner:
                     dtype=torch.bool, device=self.device,
                 )
 
-                self.ppo.record_transition(obs_next, rew, done, timeout)
+                terminal_values = None
+                if timeout.any():
+                    terminal_values = torch.zeros(self.env.num_envs, device=self.device)
+                    timeout_indices = timeout.nonzero(as_tuple=False).flatten()
+                    terminal_obs_list = []
+                    for idx in timeout_indices:
+                        t_obs = infos[idx.item()].get("terminal_observation", None)
+                        if t_obs is None:
+                            t_obs = obs_np[idx.item()]
+                        terminal_obs_list.append(t_obs)
+                    t_obs_tensor = torch.tensor(
+                        np.stack(terminal_obs_list, axis=0),
+                        dtype=torch.float32, device=self.device,
+                    )
+                    with torch.no_grad():
+                        t_vals = self.actor_critic.evaluate(t_obs_tensor).squeeze(-1)
+                    terminal_values[timeout_indices] = t_vals
+
+                self.ppo.record_transition(obs, rew, done, timeout, terminal_values)
 
                 ep_rew_buf += rew
                 ep_len_buf += 1
@@ -289,7 +307,11 @@ class OnPolicyRunner:
     # ------------------------------------------------------------------
 
     def save_checkpoint(self, iteration: int):
+        import dataclasses
         ckpt = {
+            "environment_version": "audit_fixes_v1",
+            "env_config": dataclasses.asdict(self.env_cfg),
+            "policy_config": dataclasses.asdict(self.cfg.policy),
             "iteration":       iteration,
             "actor_critic":    self.actor_critic.state_dict(),
             "optimizer":       self.ppo.optimizer.state_dict(),

@@ -152,8 +152,8 @@ def run_obs_check(model_path: str):
     print(f"  obs range : [{obs.min():.3f}, {obs.max():.3f}]")
     print(f"  obs NaN   : {np.isnan(obs).sum()}")
     print(f"  ang_vel   : {obs[:3].round(3)}")
-    print(f"  gravity   : {obs[3:6].round(3)}")
-    print(f"  cmd_vel_x : {obs[-1]:.3f}")
+    print(f"  cmd_vel_x : {obs[42]:.3f} (scaled)")
+    print(f"  delta_yaw : {obs[-1]:.3f}")
 
     if np.isnan(obs).any():
         print("  [FAIL] NaN detected in observation!")

@@ -47,6 +47,7 @@ def get_args() -> argparse.Namespace:
                    help="Maximum target velocity for curriculum (default: 2.0 m/s)")
     p.add_argument("--cpg_freq",       type=float, default=3.0,
                    help="Nominal CPG stepping frequency in Hz (default: 3.0)")
+    p.add_argument("--waypoints", action="store_true", help="Train the Phase 3 waypoint course")
     return p.parse_args()
 
 
@@ -73,6 +74,9 @@ def train(args: argparse.Namespace):
     # ------------------------------------------------------------------
     env_cfg = A1EnvConfig()
     env_cfg.model_path = args.model_path
+    env_cfg.waypoint.enabled = args.waypoints
+    if args.waypoints:
+        env_cfg.curriculum.enabled = False
     env_cfg.control.cpg_freq = args.cpg_freq
     env_cfg.obs.gait_freq = args.cpg_freq
 

@@ -153,6 +153,8 @@ class OnPolicyRunner:
         ep_len_buf  = torch.zeros(self.env.num_envs, device=self.device, dtype=torch.long)
         ep_rews_completed: list = []
         ep_lens_completed: list = []
+        ep_outcomes_completed: list = []
+        ep_waypoints_completed: list = []
 
         for iteration in range(self.current_iter, max_iterations):
             iter_start = time.time()
@@ -213,6 +215,13 @@ class OnPolicyRunner:
                 if len(done_ids) > 0:
                     ep_rews_completed.extend(ep_rew_buf[done_ids].cpu().tolist())
                     ep_lens_completed.extend(ep_len_buf[done_ids].cpu().tolist())
+                    for idx in done_ids.cpu().tolist():
+                        info = infos[idx]
+                        outcome = ('fall' if info.get('fell', False) else
+                                   'heading' if info.get('yaw_fail', False) else
+                                   'success' if info.get('success', False) else 'timeout')
+                        ep_outcomes_completed.append(outcome)
+                        ep_waypoints_completed.append(info.get('waypoints_reached', 0))
                     ep_rew_buf[done_ids] = 0.0
                     ep_len_buf[done_ids] = 0
 
@@ -280,6 +289,14 @@ class OnPolicyRunner:
                                      if ep_lens_completed else 0.0,
                 "iter_time_s":       round(iter_time, 3),
             }
+            if self.env_cfg.waypoint.enabled:
+                recent = ep_outcomes_completed[-100:]
+                log_row['nav_episodes_recent'] = len(recent)
+                for outcome in ('success', 'fall', 'heading', 'timeout'):
+                    log_row[f'nav_{outcome}_rate'] = (
+                        round(recent.count(outcome) / len(recent), 4) if recent else None)
+                log_row['nav_waypoints_mean'] = (
+                    round(float(np.mean(ep_waypoints_completed[-100:])), 3) if recent else None)
 
             self._write_csv(log_row)
 
@@ -308,8 +325,14 @@ class OnPolicyRunner:
 
     def save_checkpoint(self, iteration: int):
         import dataclasses
+        import hashlib
+        from pathlib import Path
+        sources = ('config.py', 'env.py', 'policy.py', 'ppo.py', 'storage.py', 'runner.py', 'vec_env.py')
+        source_hashes = {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
+                         for name in sources}
         ckpt = {
-            "environment_version": "audit_fixes_v1",
+            "environment_version": "applied_torque_cost_v2",
+            "source_sha256": source_hashes,
             "env_config": dataclasses.asdict(self.env_cfg),
             "policy_config": dataclasses.asdict(self.cfg.policy),
             "iteration":       iteration,

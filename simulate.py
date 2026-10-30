@@ -18,6 +18,9 @@ Usage:
     # Run a trained RL policy:
     python simulate.py --checkpoint logs/a1_flat_walk/<timestamp>/latest.pt
 
+    # Click goals on a top-down map alongside the live 3D robot:
+    python simulate.py --type waypoint --checkpoint logs/a1_waypoint_v1/<timestamp>/ckpt_001600.pt
+
     # Record animated GIF:
     python simulate.py --record --output walking_demo.gif --duration 5.0
 """
@@ -135,6 +138,21 @@ def get_next_iteration_path(media_dir: str = "media") -> str:
 # Interactive viewer
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _restore_checkpoint_config(cfg, checkpoint_path):
+    """Build the matching observation contract before creating the viewer env."""
+    if not checkpoint_path:
+        return None
+    import torch
+    checkpoint = torch.load(checkpoint_path, map_location="cpu")
+    for name, value in checkpoint.get("env_config", {}).items():
+        if isinstance(value, dict):
+            for key, setting in value.items():
+                setattr(getattr(cfg, name), key, setting)
+        else:
+            setattr(cfg, name, value)
+    return checkpoint
+
+
 def run_interactive(
     checkpoint_path: str = None,
     model_path: str = "assets/a1/a1.xml",
@@ -145,6 +163,8 @@ def run_interactive(
     import mujoco.viewer
 
     cfg = A1EnvConfig()
+    _restore_checkpoint_config(cfg, checkpoint_path)
+    freq = cfg.control.cpg_freq if freq is None else freq
     cfg.model_path = model_path
     cfg.control.cpg_freq = freq
     cfg.domain_rand.push_robots = False
@@ -200,7 +220,7 @@ def run_interactive(
                     action = policy.act_inference(obs_t).squeeze(0).numpy()
 
             obs, rew, done, info = env.step(action)
-            if done and not info.get("timeout", False):
+            if done:
                 obs = env.reset()
 
             # Dynamic camera tracking: centers camera on robot's live position
@@ -221,130 +241,77 @@ def run_interactive(
 # Offscreen recording
 # ─────────────────────────────────────────────────────────────────────────────
 
-def record_simulation(
-    output_path: str = None,
-    duration_s: float = 5.0,
-    fps: int = 25,
-    checkpoint_path: str = None,
-    model_path: str = "assets/a1/a1.xml",
-    freq: float = 2.5,
-    cmd_vel: float = None,
-):
-    """Render frames offscreen and export an animated GIF."""
-    from PIL import Image
-
-    if output_path is None:
-        output_path = get_next_iteration_path("media")
-
-    out_dir = os.path.dirname(output_path)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-
+def record_simulation(output_path=None, duration_s=5.0, fps=25,
+                      checkpoint_path=None, model_path="assets/a1/a1.xml",
+                      freq=None, cmd_vel=None, waypoint_view=False, seed=42):
+    """Record a GIF or H.264 MP4; waypoint mode includes a route map."""
+    from a1_parkour_mujoco.recording import record_demo
     cfg = A1EnvConfig()
+    checkpoint = _restore_checkpoint_config(cfg, checkpoint_path)
     cfg.model_path = model_path
-    cfg.control.cpg_freq = freq
-    cfg.domain_rand.push_robots = False
+    if freq is not None:
+        cfg.control.cpg_freq = freq
     cfg.obs.add_noise = False
+    cfg.domain_rand.push_robots = False
     if cmd_vel is not None:
         cfg.command.lin_vel_x_range = (cmd_vel, cmd_vel)
-        print(f"[simulate] Commanded velocity set to fixed: {cmd_vel:.2f} m/s")
-
-    env = A1FlatEnv(cfg=cfg, render=False)
-
-    policy = None
-    if checkpoint_path and os.path.exists(checkpoint_path):
-        import torch
-        from a1_parkour_mujoco.policy import ActorCritic
-        ckpt   = torch.load(checkpoint_path, map_location="cpu")
-        policy = ActorCritic(obs_dim=env.observation_space_dim, action_dim=env.action_space_dim)
-        policy.load_state_dict(ckpt["actor_critic"])
-        policy.eval()
-        print(f"[simulate] Policy checkpoint: {checkpoint_path}")
-    else:
-        print(f"[simulate] Using scripted CPG trot gait ({freq:.1f} Hz) for recording.")
-
-    renderer = mujoco.Renderer(env.model, height=480, width=640)
-    cam = mujoco.MjvCamera()
-    mujoco.mjv_defaultCamera(cam)
-    cam.distance  = 1.8
-    cam.elevation = -18
-    cam.azimuth   = 135
-
-    obs = env.reset()
-    total_frames    = int(duration_s * fps)
-    steps_per_frame = max(1, int(1.0 / (fps * env.policy_dt)))
-
-    print(f"[simulate] Recording {duration_s}s ({total_frames} frames) -> {output_path}")
-    frames = []
-
-    for f in range(total_frames):
-        for _ in range(steps_per_frame):
-            t = env._step_count * env.policy_dt
-            if policy is not None:
-                import torch
-                obs_t = torch.tensor(obs, dtype=torch.float32).unsqueeze(0)
-                with torch.no_grad():
-                    action = policy.act_inference(obs_t).squeeze(0).numpy()
-            else:
-                if getattr(env.cfg.control, "use_residual", False):
-                    action = np.zeros(env.action_space_dim, dtype=np.float32)
-                else:
-                    action = cpg_trot_action(t, env=env, frequency=freq)
-
-            obs, rew, done, info = env.step(action)
-            if done and not info.get("timeout", False):
-                obs = env.reset()
-
-        # Follow camera
-        base_pos = env._get_base_pos()
-        cam.lookat[0] = base_pos[0]
-        cam.lookat[1] = base_pos[1]
-        cam.lookat[2] = 0.25
-
-        renderer.update_scene(env.data, camera=cam)
-        frames.append(Image.fromarray(renderer.render()))
-
-        if (f + 1) % 25 == 0:
-            fwd = base_pos[0]
-            ht  = base_pos[2]
-            print(f"  frame {f+1:3d}/{total_frames}  x={fwd:.2f}m  z={ht:.3f}m")
-
-    env.close()
-
-    if frames:
-        frames[0].save(
-            output_path,
-            save_all=True,
-            append_images=frames[1:],
-            duration=int(1000 / fps),
-            loop=0,
-            optimize=True,
-        )
-        kb = os.path.getsize(output_path) / 1024
-        print(f"[simulate] [OK] Saved: {output_path}  ({kb:.1f} KB)")
+    if output_path is None:
+        output_path = get_next_iteration_path("media")
+    return record_demo(cfg, checkpoint, output_path, duration_s, fps, waypoint_view, seed)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
+def run_waypoint_views(checkpoint_path, model_path, freq=None, cmd_vel=None):
+    from a1_parkour_mujoco.waypoint_viewer import WaypointSession, WaypointWindow
+    cfg = A1EnvConfig()
+    checkpoint = _restore_checkpoint_config(cfg, checkpoint_path)
+    if checkpoint is None or not cfg.waypoint.enabled:
+        raise ValueError('--type waypoint requires a waypoint-trained --checkpoint')
+    cfg.model_path = model_path
+    if freq is not None:
+        cfg.control.cpg_freq = freq
+    cfg.obs.add_noise = False
+    cfg.domain_rand.push_robots = False
+    if cmd_vel is not None:
+        if cmd_vel <= 0:
+            raise ValueError('--cmd_vel must be positive')
+        cfg.command.lin_vel_x_range = (cmd_vel, cmd_vel)
+    session = WaypointSession(cfg, checkpoint)
+    try:
+        WaypointWindow(session).run()
+    finally:
+        session.close()
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="A1 MuJoCo Simulation")
+    parser.add_argument('--type', choices=('walking', 'waypoint'), default='walking',
+                        help='waypoint: clickable top-down map and synchronized 3D robot')
     parser.add_argument("--checkpoint", type=str,   default=None,
                         help="Path to trained policy .pt checkpoint (optional)")
     parser.add_argument("--model_path", type=str,   default="assets/a1/a1.xml")
     parser.add_argument("--record",     action="store_true",
-                        help="Record offscreen frames to an animated GIF")
+                        help="Record offscreen frames to GIF or MP4 (selected by --output extension)")
     parser.add_argument("--output",     type=str,   default=None,
-                        help="Output GIF path. If omitted, auto-saves as media/iteration-N.gif")
+                        help="Output .gif or .mp4 path. Default: media/iteration-N.gif")
+    parser.add_argument('--seed', type=int, default=42, help='Recording random seed')
     parser.add_argument("--duration",   type=float, default=5.0,
                         help="Recording duration [s]")
     parser.add_argument("--fps",        type=int,   default=25)
-    parser.add_argument("--freq",       type=float, default=2.5,
-                        help="CPG step frequency [Hz] (e.g. 2.5 = normal, 3.0 = faster)")
+    parser.add_argument("--freq",       type=float, default=None,
+                        help="Override saved CPG frequency [Hz]; otherwise use checkpoint settings")
     parser.add_argument("--cmd_vel",    type=float, default=None,
                         help="Commanded forward velocity [m/s] (e.g. 0.8, 1.0, 1.2)")
     args = parser.parse_args()
 
-    if args.record:
+    if args.type == 'waypoint':
+        if not args.checkpoint:
+            parser.error('--type waypoint requires --checkpoint')
+        if args.record:
+            record_simulation(args.output, args.duration, args.fps, args.checkpoint,
+                              args.model_path, args.freq, args.cmd_vel, waypoint_view=True, seed=args.seed)
+        else:
+            run_waypoint_views(args.checkpoint, args.model_path, args.freq, args.cmd_vel)
+    elif args.record:
         record_simulation(
             output_path=args.output,
             duration_s=args.duration,
@@ -353,6 +320,7 @@ if __name__ == "__main__":
             model_path=args.model_path,
             freq=args.freq,
             cmd_vel=args.cmd_vel,
+            seed=args.seed,
         )
     else:
         try:

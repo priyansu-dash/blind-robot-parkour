@@ -1,11 +1,11 @@
 # Documentation — Extreme Parkour MuJoCo
 
-## Current status — 23 October 2026
+## Current status — 27 October 2026
 
 Training correctness fixes are in place; see [audit](project_audit_2026-10-23.md) and [training readiness](training_readiness_2026-10-23.md).
-Historical completion labels below describe experiments, not a verified ability to track 2.0 m/s. A command curriculum reaching 2.0 m/s is distinct from achieved speed. Waypoints, terrain sensing, and obstacle traversal remain future milestones.
+Historical completion labels describe experiments, not a verified ability to track 2.0 m/s. A command curriculum reaching 2.0 m/s is distinct from achieved speed. Waypoint iteration 1 is trained and independently reviewed; broader turning still needs a targeted iteration 2. Terrain sensing and obstacles remain future milestones.
 
-Latest experiment: [Iteration 17](transition_iter17.md). Its historical checkpoint results require the matching environment implementation; corrected observations and gait phase change checkpoint behavior. Start the corrected training campaign from scratch.
+Latest navigation review: [waypoint_iter1.md](waypoint_iter1.md), including 320 new evaluation episodes, confirmed code fixes, and the next experiment plan. Historical checkpoints require the matching environment implementation for exact score comparisons.
 
 This folder contains detailed transition logs and research documentation for each experimental phase of the Extreme Parkour MuJoCo teacher policy project.
 
@@ -27,6 +27,7 @@ This folder contains detailed transition logs and research documentation for eac
 | [`transition_iter16.md`](transition_iter16.md) | Iteration 16 | 16,000-iter benchmark & champion selection: Phase 0/1 officially complete |
 | [`transition_iter17.md`](transition_iter17.md) | Iteration 17 | Breakthrough speed uncapping: dynamic frequency, residual uncoupling, 1.47 m/s peak |
 | [`transition_iter18.md`](transition_iter18.md) | Iteration 18 | System-wide audit fixes: PPO ratio, GAE boundary mask, continuous phase, noise scaling |
+| [`waypoint_iter1.md`](waypoint_iter1.md) | Phase 3 Iteration 1 | Waypoint navigation: Cheng et al. inner-product reward, 47-dim obs, 100% completion champion (`ckpt_003200.pt`) |
 
 ---
 
@@ -51,6 +52,7 @@ Iter 15  →  V4 8,000-iter convergence: 80% 1,000-step survival, +76.1 peak rew
 Iter 16  →  16,000-iter benchmark: ckpt 7999 (precision) & ckpt 10000 (speed) crowned champions!
 Iter 17  →  Speed uncapping: dynamic cadence + residual decoupling (peaks at 1.47 m/s)
 Iter 18  →  Audited RL mathematical integrity: GAE mask, PPO ratio == 1.0, continuous phase sync
+Phase 3  →  Waypoint tracking & navigation: 47-dim obs, interactive dual-view viewer, ckpt 3200 (100% completion)
 ```
 
 ---
@@ -62,7 +64,7 @@ Iter 18  →  Audited RL mathematical integrity: GAE mask, PPO ratio == 1.0, con
 | Raibert (1986) *Legged Robots that Balance* | Iters 4, 7, 8 |
 | Rudin et al. (2022) *Learning to Walk in Minutes* | Iters 3, 5, 7, 8 + Roadmap |
 | Margolis & Agrawal (2023) *Walk These Ways* | Iters 2, 4, 7, 8 + Roadmap |
-| Cheng et al. (2024) *Extreme Parkour* | Iters 3, 7 |
+| Cheng et al. (2024) *Extreme Parkour* | Iters 3, 7, Phase 3 Waypoints |
 | Todorov et al. (2012) *MuJoCo* | Iter 1 |
 | Schulman et al. (2017) *PPO* | Iter 3 |
 
@@ -87,8 +89,8 @@ git checkout <tag-name>
 
 * **Phase 0 (Physics & Joint Calibration):** 100% COMPLETE
 * **Phase 1 (Flat-Ground Locomotion Baseline):** 100% COMPLETE — Audited, mathematically verified, and benchmarked (Iteration 18).
-* **Grand Champion (Velocity Tracking):** [`logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt`](../logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt) — **1.018 m/s at 1.0 m/s command (±0.018 m/s error, 100% survival)**
-* **Sprint Burst Champion:** [`logs/a1_audit_fixed_v1/20261023_192535/ckpt_001000.pt`](../logs/a1_audit_fixed_v1/20261023_192535/ckpt_001000.pt) — **1.709 m/s sustained, 2.42 m/s peak speed (100% survival)**
-* **Precision Cruise Champion:** [`logs/a1_audit_fixed_v1/20261023_192535/ckpt_000800.pt`](../logs/a1_audit_fixed_v1/20261023_192535/ckpt_000800.pt) — **0.764 m/s at 0.8 m/s command (16.2° yaw fidelity, 100% survival)**
-* **Next Phase:** **Level B / Phase 2 (Waypoint navigation, terrain height scanning, box jumps & obstacle traversal)**
-
+* **Phase 3 (Waypoint Tracking):** strong original-course baseline; broader navigation is not complete. See [independent review and next steps](waypoint_iter1.md).
+  * **Original-course baseline:** [`ckpt_003200.pt`](../logs/a1_waypoint_v1/20261025_212847/ckpt_003200.pt) — **49/50** fresh-seed completions, but **4/20** on a wider-turn course.
+  * **Wider-turn alternative:** [`ckpt_003800.pt`](../logs/a1_waypoint_v1/20261026_085423/ckpt_003800.pt) — **13/20** on that wider course; still below the proposed navigation gate.
+* **Next experiment:** targeted waypoint iteration 2 with route diversity and controlled reward comparisons.
+* **Phase 4:** terrain-height sensor engineering may proceed separately. **Phase 5:** simple obstacle-policy training follows navigation and sensor validation.

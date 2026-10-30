@@ -207,6 +207,7 @@ class A1FlatEnv:
         self._episode_steps = 0
         self._phase = 0.0
         self._feet_air_time[:] = 0.0
+        self._applied_torque_sq_mean = 0.0
         self._last_contacts[:] = True
         self._episode_sums = {k: 0.0 for k in self._reward_names()}
         self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
@@ -222,6 +223,7 @@ class A1FlatEnv:
         action = np.clip(action, -clip_val, clip_val)
 
         # Decimation inner loop
+        applied_torque_sq_sum = 0.0
         for _ in range(self.cfg.sim.decimation):
             torques = self._compute_torques(action)
             clipped_torques = np.clip(
@@ -231,6 +233,10 @@ class A1FlatEnv:
             )
             self.data.ctrl[self._actuator_indices] = clipped_torques
             mujoco.mj_step(self.model, self.data)
+            # These XML motors have unit gear: actuator force is joint torque.
+            applied_torque_sq_sum += float(np.sum(
+                self.data.actuator_force[self._actuator_indices] ** 2))
+        self._applied_torque_sq_mean = applied_torque_sq_sum / self.cfg.sim.decimation
 
         self._episode_steps += 1
         self._step_count += 1
@@ -564,8 +570,7 @@ class A1FlatEnv:
         r_dof_acc = float(np.sum(dof_acc ** 2))
         r_act_rate = float(np.linalg.norm(action - self._last_action))
         r_action_mag = float(np.sum(action ** 2))
-        torques = self._compute_torques(action)
-        r_torques = float(np.sum(torques ** 2))
+        r_torques = self._applied_torque_sq_mean
         r_collision = self._count_penalised_contacts()
         r_dof_err = float(np.sum((dof_pos - self._default_dof_pos) ** 2))
 
@@ -612,6 +617,10 @@ class A1FlatEnv:
         pitch_fail = abs(pitch) > self.cfg.term.pitch_limit
         yaw_limit = getattr(self.cfg.term, "yaw_limit", 1.57)
         yaw_fail = abs(self._heading_error()) > yaw_limit
+        # Arrival is position-based. Inside the acceptance circle the bearing
+        # can flip by pi after a small overshoot; this must not reject a goal.
+        if self.cfg.waypoint.enabled and self._goal_distance() <= self.cfg.waypoint.acceptance_radius:
+            yaw_fail = False
         height_fail = base_z < self.cfg.term.height_min
         timeout = self._episode_steps >= self.max_steps
 

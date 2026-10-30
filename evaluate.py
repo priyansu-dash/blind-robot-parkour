@@ -160,13 +160,16 @@ def evaluate(args):
         elif yaw_fail:
             yaw_fail_count += 1
 
-        status_str = 'FALL' if fell else ('YAW_FAIL' if yaw_fail else 'OK')
+        completed = bool(info.get("success", False) if env_cfg.waypoint.enabled else info.get("timeout", False))
+        status_str = ('FALL' if fell else 'YAW_FAIL' if yaw_fail else
+                      'SUCCESS' if env_cfg.waypoint.enabled and completed else
+                      'TIMEOUT' if env_cfg.waypoint.enabled else 'OK')
         episode_results.append({
             "episode": ep + 1, "return": float(total_rew), "steps": steps,
             "mean_speed": float(np.mean(speed_buf)), "peak_speed": float(np.max(speed_buf)),
             "tracking_mae": float(np.mean(np.abs(error_buf))),
             "tracking_rmse": float(np.sqrt(np.mean(np.square(error_buf)))),
-            "completed": bool(info.get("success", False) if env_cfg.waypoint.enabled else info.get("timeout", False)),
+            "completed": completed,
             "waypoints_reached": info.get("waypoints_reached", 0),
             "fell": bool(fell), "yaw_fail": bool(yaw_fail),
             "max_lateral_deviation": lat_devs[-1], "max_yaw_degrees": max_yaws[-1],
@@ -181,6 +184,10 @@ def evaluate(args):
     print("Evaluation summary")
     print("=" * 50)
     print(f"  Episodes        : {args.num_episodes}")
+    if env_cfg.waypoint.enabled:
+        completed_count = sum(e["completed"] for e in episode_results)
+        print(f"  Course completed: {completed_count}/{args.num_episodes}")
+        print(f"  Waypoints mean  : {np.mean([e['waypoints_reached'] for e in episode_results]):.2f}/{len(env_cfg.waypoint.points)}")
     print(f"  Reward mean/std : {np.mean(ep_rewards):.3f} +/- {np.std(ep_rewards):.3f}")
     print(f"  Length mean/std : {np.mean(ep_lengths):.1f} +/- {np.std(ep_lengths):.1f}")
     print(f"  Fall rate       : {fall_count}/{args.num_episodes} "

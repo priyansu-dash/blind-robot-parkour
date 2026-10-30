@@ -198,6 +198,13 @@ class EnvConfig:
 
 
 @dataclass
+class WaypointConfig:
+    enabled: bool = False
+    points: Tuple[Tuple[float, float], ...] = ((2.0, 0.0), (4.0, 0.5), (6.0, 0.0))
+    acceptance_radius: float = 0.3
+
+
+@dataclass
 class A1EnvConfig:
     """Master config — aggregates all sub-configs."""
     sim: SimConfig          = field(default_factory=SimConfig)
@@ -210,6 +217,7 @@ class A1EnvConfig:
     term: TerminationConfig = field(default_factory=TerminationConfig)
     domain_rand: DomainRandConfig = field(default_factory=DomainRandConfig)
     env: EnvConfig          = field(default_factory=EnvConfig)
+    waypoint: WaypointConfig = field(default_factory=WaypointConfig)
 
     # Path to the A1 MuJoCo XML.  Can be overridden at launch.
     model_path: str = "assets/a1/a1.xml"

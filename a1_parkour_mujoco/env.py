@@ -55,6 +55,12 @@ class A1FlatEnv:
 
     def __init__(self, cfg: Optional[A1EnvConfig] = None, render: bool = False):
         self.cfg = cfg or A1EnvConfig()
+        if self.cfg.waypoint.enabled:
+            points = np.asarray(self.cfg.waypoint.points, dtype=float)
+            if points.ndim != 2 or points.shape[1] != 2 or len(points) == 0 or not np.isfinite(points).all():
+                raise ValueError("Waypoints must be a nonempty finite sequence of XY positions")
+            if self.cfg.waypoint.acceptance_radius <= 0:
+                raise ValueError("Waypoint acceptance radius must be positive")
         self._render = render
 
         # Load MuJoCo model
@@ -163,7 +169,7 @@ class A1FlatEnv:
 
     @property
     def observation_space_dim(self) -> int:
-        return self.cfg.obs.n_proprio
+        return self.cfg.obs.n_proprio + int(self.cfg.waypoint.enabled)
 
     @property
     def action_space_dim(self) -> int:
@@ -171,6 +177,7 @@ class A1FlatEnv:
 
     def reset(self) -> np.ndarray:
         """Reset simulation to nominal standing pose with small noise."""
+        self._waypoint_index = 0
         mujoco.mj_resetData(self.model, self.data)
 
         # Domain randomisation
@@ -200,6 +207,7 @@ class A1FlatEnv:
         self._episode_steps = 0
         self._phase = 0.0
         self._feet_air_time[:] = 0.0
+        self._applied_torque_sq_mean = 0.0
         self._last_contacts[:] = True
         self._episode_sums = {k: 0.0 for k in self._reward_names()}
         self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
@@ -215,6 +223,7 @@ class A1FlatEnv:
         action = np.clip(action, -clip_val, clip_val)
 
         # Decimation inner loop
+        applied_torque_sq_sum = 0.0
         for _ in range(self.cfg.sim.decimation):
             torques = self._compute_torques(action)
             clipped_torques = np.clip(
@@ -224,6 +233,10 @@ class A1FlatEnv:
             )
             self.data.ctrl[self._actuator_indices] = clipped_torques
             mujoco.mj_step(self.model, self.data)
+            # These XML motors have unit gear: actuator force is joint torque.
+            applied_torque_sq_sum += float(np.sum(
+                self.data.actuator_force[self._actuator_indices] ** 2))
+        self._applied_torque_sq_mean = applied_torque_sq_sum / self.cfg.sim.decimation
 
         self._episode_steps += 1
         self._step_count += 1
@@ -241,6 +254,7 @@ class A1FlatEnv:
             self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
 
         transition_cmd = float(self._cmd_vel_x)
+        transition_direction = self._goal_direction()
         # Reward evaluated on transition before command resampling
         reward, rew_dict = self._compute_reward(action)
         for k, v in rew_dict.items():
@@ -257,6 +271,14 @@ class A1FlatEnv:
             reward = max(0.0, reward)
 
         reward += fall_penalty
+        success = False
+        if self.cfg.waypoint.enabled and not (term_info["fell"] or term_info["yaw_fail"]):
+            if self._goal_distance() <= self.cfg.waypoint.acceptance_radius:
+                self._waypoint_index += 1
+                success = self._waypoint_index == len(self.cfg.waypoint.points)
+                if success:
+                    done = True
+                    term_info["timeout"] = False
 
         # Periodic velocity command resampling for the NEXT transition
         self._command_countdown -= 1
@@ -275,9 +297,13 @@ class A1FlatEnv:
         lin_vel_world = self._get_base_lin_vel_world()
         _, _, yaw = self._get_roll_pitch_yaw()
         fwd_vel = float(lin_vel_world[0] * math.cos(yaw) + lin_vel_world[1] * math.sin(yaw))
+        if self.cfg.waypoint.enabled:
+            fwd_vel = float(np.dot(lin_vel_world[:2], transition_direction))
 
         info = {
             "reward_breakdown": rew_dict,
+            "success": success,
+            "waypoints_reached": self._waypoint_index,
             "episode_sums": self._episode_sums.copy(),
             "fwd_vel": fwd_vel,
             "cmd_vel_x": transition_cmd,
@@ -292,6 +318,23 @@ class A1FlatEnv:
     # ------------------------------------------------------------------
     # Getters
     # ------------------------------------------------------------------
+
+    def _goal_distance(self):
+        index = min(self._waypoint_index, len(self.cfg.waypoint.points) - 1)
+        return float(np.linalg.norm(np.asarray(self.cfg.waypoint.points[index]) - self.data.qpos[:2]))
+
+    def _goal_direction(self):
+        if not self.cfg.waypoint.enabled:
+            return np.array([1.0, 0.0])
+        index = min(self._waypoint_index, len(self.cfg.waypoint.points) - 1)
+        delta = np.asarray(self.cfg.waypoint.points[index]) - self.data.qpos[:2]
+        return delta / max(float(np.linalg.norm(delta)), 1e-8)
+
+    def _heading_error(self):
+        yaw = self._get_roll_pitch_yaw()[2]
+        direction = self._goal_direction()
+        target = math.atan2(direction[1], direction[0])
+        return math.atan2(math.sin(yaw - target), math.cos(yaw - target))
 
     def _get_base_pos(self) -> np.ndarray:
         return self.data.qpos[:3].copy()
@@ -346,9 +389,11 @@ class A1FlatEnv:
         if getattr(cfg, "include_delta_yaw", True):
             _, _, yaw = self._get_roll_pitch_yaw()
             # Extreme Parkour paper line 389: delta_yaw = target_yaw - yaw (target_yaw = 0.0)
-            delta_yaw = math.atan2(math.sin(-yaw), math.cos(-yaw))
+            delta_yaw = -self._heading_error()
             parts.append(np.array([delta_yaw], dtype=np.float64))
 
+        if self.cfg.waypoint.enabled:
+            parts.append(np.array([self._goal_distance()]))
         obs = np.concatenate(parts)
 
         if cfg.add_noise:
@@ -372,6 +417,9 @@ class A1FlatEnv:
         roll, pitch, yaw = self._get_roll_pitch_yaw()
         base_pos = self._get_base_pos()
         lat_y = base_pos[1]
+        if self.cfg.waypoint.enabled:
+            yaw = self._heading_error()
+            lat_y = 0.0
 
         # Differential stride heading control (Raibert 1986 / Walk These Ways Margolis 2023)
         # Yaw is steered smoothly via differential forward stride on the sagittal plane;
@@ -470,6 +518,9 @@ class A1FlatEnv:
         # Heading-conditioned tracking reward: gate by forward facing (zero if backward)
         heading_gate = max(0.0, math.cos(yaw))
         r_tracking = float(math.exp(-((fwd_vel - cmd_x) ** 2) / (sigma ** 2))) * heading_gate
+        if self.cfg.waypoint.enabled:
+            r_tracking = min(float(np.dot(lin_vel_world[:2], self._goal_direction())), cmd_x)
+            yaw = self._heading_error()
 
         # 2. Heading alignment tracking reward (Extreme Parkour paper line 1234)
         r_yaw_tracking = float(math.exp(-abs(yaw) / 0.25))
@@ -519,8 +570,7 @@ class A1FlatEnv:
         r_dof_acc = float(np.sum(dof_acc ** 2))
         r_act_rate = float(np.linalg.norm(action - self._last_action))
         r_action_mag = float(np.sum(action ** 2))
-        torques = self._compute_torques(action)
-        r_torques = float(np.sum(torques ** 2))
+        r_torques = self._applied_torque_sq_mean
         r_collision = self._count_penalised_contacts()
         r_dof_err = float(np.sum((dof_pos - self._default_dof_pos) ** 2))
 
@@ -566,7 +616,11 @@ class A1FlatEnv:
         roll_fail = abs(roll) > self.cfg.term.roll_limit
         pitch_fail = abs(pitch) > self.cfg.term.pitch_limit
         yaw_limit = getattr(self.cfg.term, "yaw_limit", 1.57)
-        yaw_fail = abs(yaw) > yaw_limit
+        yaw_fail = abs(self._heading_error()) > yaw_limit
+        # Arrival is position-based. Inside the acceptance circle the bearing
+        # can flip by pi after a small overshoot; this must not reject a goal.
+        if self.cfg.waypoint.enabled and self._goal_distance() <= self.cfg.waypoint.acceptance_radius:
+            yaw_fail = False
         height_fail = base_z < self.cfg.term.height_min
         timeout = self._episode_steps >= self.max_steps
 

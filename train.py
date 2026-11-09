@@ -48,6 +48,32 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--cpg_freq",       type=float, default=3.0,
                    help="Nominal CPG stepping frequency in Hz (default: 3.0)")
     p.add_argument("--waypoints", action="store_true", help="Train the Phase 3 waypoint course")
+    # Phase 3 iteration 2
+    p.add_argument("--random_routes", action="store_true",
+                   help="Training-only route sampling with success-gated offset curriculum")
+    p.add_argument("--no_route_curriculum", action="store_true",
+                   help="With --random_routes, sample at --route_level throughout")
+    p.add_argument("--route_level", type=float, default=0.0, help="Initial route-curriculum level [0, 1]")
+    p.add_argument("--route_schedule", choices=("success", "linear"), default="success")
+    p.add_argument("--route_ramp_iters", type=int, default=1000)
+    p.add_argument("--entropy_coef", type=float, default=None, help="Override PPO entropy coefficient (default 0.01)")
+    p.add_argument("--reward_version", choices=("v1", "v2", "v3", "v4"), default="v1",
+                   help="v1 = iteration-1 weights; v2 = rebalanced survival + waypoint/course bonuses; "
+                        "v3 = v2 with alive 3.0; v4 = v2 without the positive-reward clip")
+    p.add_argument("--init_from", type=str, default=None,
+                   help="Warm start: load actor-critic weights only (fresh optimizer, iteration 0)")
+    p.add_argument("--torch_threads", type=int, default=0, help="torch.set_num_threads (0 = default)")
+    p.add_argument("--cmd_range", type=float, nargs=2, default=None, metavar=("LO", "HI"),
+                   help="Commanded speed range [m/s] (default 0.4 0.8). Also sets the route feasibility speed to LO.")
+    p.add_argument("--std_cap", type=float, nargs=3, default=None, metavar=("START", "END", "ITERS"),
+                   help="Cap the action std, moving linearly from START to END over ITERS updates (ablation)")
+    p.add_argument("--save_interval", type=int, default=None, help="Checkpoint every N updates (default 200)")
+    # Phase 4
+    p.add_argument("--height_scan", action="store_true",
+                   help="Append the 132-point terrain height scan to the observation (47 -> 179 with --waypoints)")
+    p.add_argument("--height_scan_update_every", type=int, default=1, help="Scan refresh period in policy steps")
+    p.add_argument("--legacy_collision", action="store_true",
+                   help="Count calf end-cap ground contact as collision (pre-iteration-2 behaviour)")
     return p.parse_args()
 
 
@@ -57,6 +83,28 @@ def set_seed(seed: int):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def apply_reward_v2(reward_cfg):
+    """Iteration-2 revised navigation reward (one factor in the 2x2 pilot).
+
+    Iteration 1 measured alive = 36.3 vs goal-velocity = 7.9 per successful episode, and a
+    slow non-finishing policy out-scored a finishing one (waypoint_iter1.md section 6).
+    Per second at ~0.55 m/s: v1 gives alive 3.0 vs velocity 0.83; v2 gives alive 1.5 vs 1.65.
+    Rough episode totals under v2: finish in 12 s ~ 18 + 20 + 9 (bonuses) = 47, versus ~30 for
+    surviving 20 s without finishing (v1: 44 vs 60, the measured misalignment).
+    alive=1.0 was tried first: early-training reward clipping rose from ~30-48 % (v1) to
+    ~57-87 % of steps, so 1.5 is the calibrated compromise.
+    Waypoint/course bonuses are event rewards applied after the positive-reward clip, so a
+    goal ~4 s ahead (gamma**200 ~ 0.13) still contributes a few per-step rewards' worth.
+    """
+    reward_cfg.alive = 1.5
+    # Pilot result (seed 42, 4,000 updates): v2 reached 0.81 validation completion by update
+    # 1,000 on both route arms, then collapsed to 0 as the fraction of steps clipped to zero
+    # by only_positive_rewards rose to ~1.0. v3 and v4 each remove one cause of that collapse.
+    reward_cfg.tracking_goal_vel = 3.0
+    reward_cfg.waypoint_bonus = 2.0
+    reward_cfg.course_bonus = 5.0
 
 
 def train(args: argparse.Namespace):
@@ -77,6 +125,34 @@ def train(args: argparse.Namespace):
     env_cfg.waypoint.enabled = args.waypoints
     if args.waypoints:
         env_cfg.curriculum.enabled = False
+    if args.random_routes:
+        if not args.waypoints:
+            raise SystemExit("--random_routes requires --waypoints")
+        env_cfg.waypoint.route.enabled = True
+        env_cfg.waypoint.route.curriculum = not args.no_route_curriculum
+        env_cfg.waypoint.route.initial_level = args.route_level
+        env_cfg.waypoint.route.schedule = args.route_schedule
+        env_cfg.waypoint.route.ramp_iters = args.route_ramp_iters
+    if args.cmd_range is not None:
+        lo, hi = sorted(args.cmd_range)
+        if lo <= 0:
+            raise SystemExit("--cmd_range needs positive speeds")
+        env_cfg.command.lin_vel_x_range = (lo, hi)
+        env_cfg.curriculum.initial_vel_x_range = (lo, hi)
+        env_cfg.waypoint.route.feasible_speed = lo
+    if args.height_scan:
+        env_cfg.height_scan.enabled = True
+        env_cfg.height_scan.update_every = args.height_scan_update_every
+    if not args.legacy_collision:
+        env_cfg.reward.collision_foot_exclusion_radius = 0.03
+    if args.reward_version in ("v2", "v3", "v4"):
+        apply_reward_v2(env_cfg.reward)
+    if args.reward_version == "v3":
+        env_cfg.reward.alive = 3.0
+    if args.reward_version == "v4":
+        env_cfg.reward.only_positive_rewards = False
+    if args.torch_threads > 0:
+        torch.set_num_threads(args.torch_threads)
     env_cfg.control.cpg_freq = args.cpg_freq
     env_cfg.obs.gait_freq = args.cpg_freq
 
@@ -103,6 +179,16 @@ def train(args: argparse.Namespace):
     )
     train_cfg.ppo.experiment_name = args.experiment
     train_cfg.ppo.max_iterations  = args.max_iter
+    if args.entropy_coef is not None:
+        train_cfg.ppo.entropy_coef = args.entropy_coef
+    if args.save_interval is not None:
+        train_cfg.ppo.save_interval = args.save_interval
+    if args.std_cap is not None:
+        start, end, iters = args.std_cap
+        if start <= 0 or end <= 0 or iters < 1:
+            raise SystemExit("--std_cap needs START > 0, END > 0, ITERS >= 1")
+        train_cfg.policy.std_cap_start, train_cfg.policy.std_cap_end = start, end
+        train_cfg.policy.std_cap_iters = int(iters)
 
     # ------------------------------------------------------------------
     # Build vectorised environment
@@ -123,8 +209,17 @@ def train(args: argparse.Namespace):
         log_dir   = args.log_dir,
     )
 
+    if args.resume and args.init_from:
+        raise SystemExit("Use either --resume or --init_from, not both")
     if args.resume:
         runner.load_checkpoint(args.resume)
+        if runner.current_iter >= args.max_iter:
+            vec_env.close()
+            raise SystemExit(f"--max_iter is the total update count: this checkpoint resumes at update "
+                             f"{runner.current_iter}, so --max_iter {args.max_iter} would train nothing. "
+                             f"Use a larger value, or --init_from to start a new run from these weights.")
+    if args.init_from:
+        runner.init_weights_from(args.init_from)
 
     # ------------------------------------------------------------------
     # Train

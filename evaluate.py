@@ -65,13 +65,9 @@ def evaluate(args):
     # Build environment (single instance for evaluation)
     env_cfg = A1EnvConfig()
     if "env_config" in ckpt:
-        for name, value in ckpt["env_config"].items():
-            target = getattr(env_cfg, name)
-            if isinstance(value, dict):
-                for key, setting in value.items():
-                    setattr(target, key, setting)
-            else:
-                setattr(env_cfg, name, value)
+        from a1_parkour_mujoco.config import apply_config_dict
+        apply_config_dict(env_cfg, ckpt["env_config"])
+        env_cfg.waypoint.route.enabled = False   # route sampling is training-only
     else:
         print("Legacy checkpoint: using current environment defaults; historical results may differ.")
     env_cfg.model_path = args.model_path

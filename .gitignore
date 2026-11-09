@@ -10,3 +10,9 @@ ENV/
 logs/
 logs_bench/
 .tempmediaStorage/
+a1_waypoint_v1/
+
+# Local demo recordings (shared separately, not committed)
+media/*.mp4
+media/phase*.gif
+media/phase*.json

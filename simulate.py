@@ -144,12 +144,9 @@ def _restore_checkpoint_config(cfg, checkpoint_path):
         return None
     import torch
     checkpoint = torch.load(checkpoint_path, map_location="cpu")
-    for name, value in checkpoint.get("env_config", {}).items():
-        if isinstance(value, dict):
-            for key, setting in value.items():
-                setattr(getattr(cfg, name), key, setting)
-        else:
-            setattr(cfg, name, value)
+    from a1_parkour_mujoco.config import apply_config_dict
+    apply_config_dict(cfg, checkpoint.get("env_config", {}))
+    cfg.waypoint.route.enabled = False   # route sampling is training-only
     return checkpoint
 
 

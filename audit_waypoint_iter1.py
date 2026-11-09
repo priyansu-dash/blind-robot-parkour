@@ -12,7 +12,7 @@ import random
 import numpy as np
 import torch
 
-from a1_parkour_mujoco.config import A1EnvConfig
+from a1_parkour_mujoco.config import A1EnvConfig, apply_config_dict
 from a1_parkour_mujoco.env import A1FlatEnv
 from a1_parkour_mujoco.policy import ActorCritic
 
@@ -33,13 +33,8 @@ def wilson(k, n):
 
 
 def restore(checkpoint):
-    cfg = A1EnvConfig()
-    for name, value in checkpoint['env_config'].items():
-        if isinstance(value, dict):
-            for key, setting in value.items():
-                setattr(getattr(cfg, name), key, setting)
-        else:
-            setattr(cfg, name, value)
+    cfg = apply_config_dict(A1EnvConfig(), checkpoint['env_config'])
+    cfg.waypoint.route.enabled = False
     cfg.obs.add_noise = False
     cfg.domain_rand.push_robots = False
     return cfg

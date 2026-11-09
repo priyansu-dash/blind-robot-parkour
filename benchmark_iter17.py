@@ -12,7 +12,7 @@ import math
 import json
 import numpy as np
 import torch
-from a1_parkour_mujoco.config import A1EnvConfig
+from a1_parkour_mujoco.config import A1EnvConfig, apply_config_dict
 from a1_parkour_mujoco.env import A1FlatEnv
 from a1_parkour_mujoco.policy import ActorCritic
 
@@ -23,12 +23,8 @@ def eval_checkpoint_at_speed(ckpt_path: str, cmd_vel: float, num_episodes: int =
     torch.manual_seed(seed)
     ckpt = torch.load(ckpt_path, map_location="cpu")
     env_cfg = A1EnvConfig()
-    for name, value in ckpt.get("env_config", {}).items():
-        if isinstance(value, dict):
-            for key, setting in value.items():
-                setattr(getattr(env_cfg, name), key, setting)
-        else:
-            setattr(env_cfg, name, value)
+    apply_config_dict(env_cfg, ckpt.get("env_config", {}))
+    env_cfg.waypoint.route.enabled = False   # route sampling is training-only
     env_cfg.obs.add_noise = False
     env_cfg.domain_rand.push_robots = False
     env_cfg.command.lin_vel_x_range = (cmd_vel, cmd_vel)

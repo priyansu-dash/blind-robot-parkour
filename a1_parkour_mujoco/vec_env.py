@@ -60,6 +60,9 @@ def _worker(conn, cfg: A1EnvConfig):
         elif cmd == "set_command_range":
             env.set_command_range(data[0], data[1])
             conn.send(True)
+        elif cmd == "set_route_level":
+            env.set_route_level(data)
+            conn.send(True)
         elif cmd == "close":
             env.close()
             break
@@ -178,6 +181,21 @@ class VecA1FlatEnv:
         else:
             for pc in self._parent_conns:
                 pc.send(("set_command_range", (lo, hi)))
+            for pc in self._parent_conns:
+                pc.recv()
+
+    def reward_term_names(self) -> List[str]:
+        """Fixed reward-term list (ordinary terms + event terms) for constant CSV columns."""
+        return A1FlatEnv._reward_names(None) + ["termination", "waypoint_bonus", "course_bonus"]
+
+    def set_route_level(self, level: float):
+        """Update the route-curriculum level; each environment applies it at its next reset."""
+        if self.in_process:
+            for env in self.envs:
+                env.set_route_level(level)
+        else:
+            for pc in self._parent_conns:
+                pc.send(("set_route_level", level))
             for pc in self._parent_conns:
                 pc.recv()
 

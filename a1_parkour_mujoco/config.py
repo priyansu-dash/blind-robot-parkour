@@ -163,6 +163,16 @@ class RewardConfig:
 
     only_positive_rewards: bool = True
 
+    # Phase 3 iteration 2 ("v2" reward arm). Event rewards, added after the
+    # only_positive_rewards clip like the failure penalty. 0.0 = iteration-1 behaviour.
+    # Calf contacts within this distance [m] of the same leg's foot centre are foot contact,
+    # not collisions. 0.0 = legacy behaviour. The calf capsule (r=0.01) ends at the foot centre
+    # (sphere r=0.022), so in stance its end cap carries ~11-13 N of ground force; the legacy
+    # count therefore penalised ordinary walking (~0.4-0.8 "collisions" per step).
+    collision_foot_exclusion_radius: float = 0.0
+    waypoint_bonus: float     = 0.0     # per intermediate goal reached
+    course_bonus: float       = 0.0     # on reaching the final goal
+
 
 @dataclass
 class TerminationConfig:
@@ -198,10 +208,59 @@ class EnvConfig:
 
 
 @dataclass
+class RouteSamplingConfig:
+    """Phase 3 iteration 2: training-only route sampling (see routes.py)."""
+    enabled: bool = False
+    n_goals: int = 3
+    segment_x_range: Tuple[float, float] = (1.5, 2.2)   # forward advance per goal [m]
+    lateral_jitter: float = 0.2                          # |y| bound for even-indexed goals [m]
+    offset_start: float = 0.5                            # middle-goal |y| bound at level 0 [m]
+    offset_max: float = 1.4                              # middle-goal |y| bound at level 1 [m]
+    bearing_max_deg: float = 30.0                        # whole-course rotation bound
+    min_goal_spacing: float = 1.0                        # [m]
+    max_turn_deg: float = 75.0                           # below the ~90 deg heading termination
+    feasible_speed: float = 0.4                          # slowest commanded speed [m/s]
+    feasible_time_fraction: float = 0.9
+    max_resample: int = 100
+    # Curriculum on the offset bound (level in [0, 1]).
+    # "success": +level_step when training success >= success_threshold. Measured caveat: with the
+    #   learned action std ~1.0-1.4, even ckpt 3200 succeeds only ~5 % of stochastic training
+    #   episodes (deterministic: 100 %), so this gate may never fire.
+    # "linear": level = initial_level + (1 - initial_level) * min(1, updates / ramp_iters).
+    curriculum: bool = True
+    schedule: str = "success"
+    ramp_iters: int = 1000
+    initial_level: float = 0.0
+    level_step: float = 0.1
+    success_threshold: float = 0.75
+    update_interval_iters: int = 50
+    min_episodes: int = 50
+
+
+@dataclass
 class WaypointConfig:
     enabled: bool = False
     points: Tuple[Tuple[float, float], ...] = ((2.0, 0.0), (4.0, 0.5), (6.0, 0.0))
     acceptance_radius: float = 0.3
+    route: RouteSamplingConfig = field(default_factory=RouteSamplingConfig)
+
+
+@dataclass
+class HeightScanConfig:
+    """Phase 4 yaw-aligned terrain-height grid (see height_scan.py). Opt-in.
+
+    Grid matches the original teacher's measured points: x in [-0.45, 1.2] m,
+    y in [-0.75, 0.75] m, 0.15 m spacing -> 12 x 11 = 132 samples appended
+    after all other observation entries.
+    """
+    enabled: bool = False
+    x_points: Tuple[float, ...] = tuple(round(-0.45 + 0.15 * i, 4) for i in range(12))
+    y_points: Tuple[float, ...] = tuple(round(-0.75 + 0.15 * i, 4) for i in range(11))
+    ref_offset: float = 0.3          # h = clip(base_z - ref_offset - terrain_z, *clip)
+    clip: Tuple[float, float] = (-1.0, 1.0)
+    ray_start_height: float = 1.0    # rays start this far above base_z [m]
+    max_ray_dist: float = 3.0        # farther hits / no hit -> clip[1]
+    update_every: int = 1            # policy steps between refreshes (1 = 50 Hz)
 
 
 @dataclass
@@ -218,6 +277,7 @@ class A1EnvConfig:
     domain_rand: DomainRandConfig = field(default_factory=DomainRandConfig)
     env: EnvConfig          = field(default_factory=EnvConfig)
     waypoint: WaypointConfig = field(default_factory=WaypointConfig)
+    height_scan: HeightScanConfig = field(default_factory=HeightScanConfig)
 
     # Path to the A1 MuJoCo XML.  Can be overridden at launch.
     model_path: str = "assets/a1/a1.xml"
@@ -232,6 +292,24 @@ class A1EnvConfig:
         return int(np.ceil(self.env.episode_length_s / self.policy_dt))
 
 
+def apply_config_dict(cfg, values: dict):
+    """Restore a dataclasses.asdict() snapshot onto a config, recursing into nested dataclasses.
+
+    Unknown keys from newer snapshots are ignored, and keys missing from older snapshots keep
+    their current defaults, so iteration-1 checkpoints restore exactly as before.
+    """
+    import dataclasses
+    for key, value in values.items():
+        if not hasattr(cfg, key):
+            continue
+        current = getattr(cfg, key)
+        if dataclasses.is_dataclass(current) and isinstance(value, dict):
+            apply_config_dict(current, value)
+        else:
+            setattr(cfg, key, value)
+    return cfg
+
+
 # ---------------------------------------------------------------------------
 # PPO hyper-parameters
 # ---------------------------------------------------------------------------
@@ -243,6 +321,13 @@ class PolicyConfig:
     critic_hidden_dims: Tuple[int, ...] = (512, 256, 128)
     activation: str = "elu"
     init_noise_std: float = 1.0
+    # Phase 3 iteration 2 ablation: optional cap on the learned action std. After every PPO
+    # update (and at warm start) log_std is clamped to log(cap), where the cap moves linearly from
+    # std_cap_start to std_cap_end over std_cap_iters updates of this run. 0.0 = disabled.
+    # Measured: ckpt 3200 has std 0.95-1.43 and falls in 23/40 stochastic training episodes.
+    std_cap_start: float = 0.0
+    std_cap_end: float = 0.0
+    std_cap_iters: int = 1000
 
 
 @dataclass

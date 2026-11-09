@@ -26,7 +26,7 @@ import numpy as np
 import torch
 
 from .config import A1EnvConfig, TrainConfig
-from .policy import ActorCritic
+from .policy import ActorCritic, widen_input_state_dict
 from .ppo import PPO
 from .vec_env import VecA1FlatEnv
 
@@ -126,6 +126,15 @@ class OnPolicyRunner:
         self.tracking_errors_recent: list = []
         self.tracking_rews_recent: list = []
 
+        # Phase 3 iteration 2: success-gated route curriculum.
+        self.route_cfg = self.env_cfg.waypoint.route
+        self.route_curriculum = bool(self.env_cfg.waypoint.enabled and self.route_cfg.enabled
+                                     and self.route_cfg.curriculum)
+        self.route_level = float(self.route_cfg.initial_level)
+        self.route_updates = 0          # PPO updates of this run (linear route ramp, std cap); saved
+        if self.env_cfg.waypoint.enabled and self.route_cfg.enabled:
+            self.env.set_route_level(self.route_level)
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -155,6 +164,8 @@ class OnPolicyRunner:
         ep_lens_completed: list = []
         ep_outcomes_completed: list = []
         ep_waypoints_completed: list = []
+        ep_outcomes_since_route_change: list = []
+        diag_keys = ("cross_track_error", "goal_heading_error", "torque_saturation", "reward_clipped")
 
         for iteration in range(self.current_iter, max_iterations):
             iter_start = time.time()
@@ -162,6 +173,9 @@ class OnPolicyRunner:
             # ── Collect rollout ──────────────────────────────────────
             self.actor_critic.eval()
             rollout_rew_sum = 0.0
+            term_sums: dict = {}
+            diag_sums = {k: 0.0 for k in diag_keys}
+            failure_goals: list = []
             for step in range(self.cfg.ppo.num_steps_per_env):
                 actions = self.ppo.act(obs, obs)          # teacher: obs == critic_obs
                 actions_np = actions.cpu().numpy()
@@ -200,6 +214,12 @@ class OnPolicyRunner:
                 ep_len_buf += 1
                 rollout_rew_sum += rew.sum().item()
 
+                for info in infos:
+                    for key, value in info.get("reward_breakdown", {}).items():
+                        term_sums[key] = term_sums.get(key, 0.0) + float(value)
+                    for key in diag_keys:
+                        diag_sums[key] += float(info.get(key, 0.0))
+
                 # Collect tracking metrics from infos for curriculum
                 for info in infos:
                     if "tracking_error" in info:
@@ -221,7 +241,10 @@ class OnPolicyRunner:
                                    'heading' if info.get('yaw_fail', False) else
                                    'success' if info.get('success', False) else 'timeout')
                         ep_outcomes_completed.append(outcome)
+                        ep_outcomes_since_route_change.append(outcome)
                         ep_waypoints_completed.append(info.get('waypoints_reached', 0))
+                        if outcome != 'success':
+                            failure_goals.append(int(info.get('active_goal', 0)))
                     ep_rew_buf[done_ids] = 0.0
                     ep_len_buf[done_ids] = 0
 
@@ -231,6 +254,7 @@ class OnPolicyRunner:
             self.ppo.compute_returns(obs)
             self.actor_critic.train()
             loss_info = self.ppo.update()
+            self._apply_std_cap(self.route_updates + 1)
 
             # ── Curriculum update (Path 1) ───────────────────────────
             mean_tracking_rew = (
@@ -266,6 +290,28 @@ class OnPolicyRunner:
                         f"(Score: {mean_tracking_rew:.2f}, Err: {mean_tracking_err:.2f} m/s)\n"
                     )
 
+            # ── Route curriculum (Phase 3 iteration 2) ───────────────
+            self.route_updates += 1
+            if self.route_curriculum and getattr(self.route_cfg, "schedule", "success") == "linear":
+                frac = min(1.0, self.route_updates / max(1, self.route_cfg.ramp_iters))
+                level = round(self.route_cfg.initial_level + (1.0 - self.route_cfg.initial_level) * frac, 4)
+                if level != self.route_level:
+                    self.route_level = level
+                    self.env.set_route_level(level)
+            elif (self.route_curriculum and iteration > 0
+                    and iteration % self.route_cfg.update_interval_iters == 0
+                    and self.route_level < 1.0):
+                recent = ep_outcomes_since_route_change[-100:]
+                if len(recent) >= self.route_cfg.min_episodes:
+                    rate = recent.count('success') / len(recent)
+                    if rate >= self.route_cfg.success_threshold:
+                        old_level = self.route_level
+                        self.route_level = round(min(1.0, self.route_level + self.route_cfg.level_step), 4)
+                        self.env.set_route_level(self.route_level)
+                        ep_outcomes_since_route_change = []
+                        print(f"\n>>> [ROUTE CURRICULUM @ iter {iteration}] level {old_level:.2f} -> "
+                              f"{self.route_level:.2f} (recent success {rate:.2f})\n")
+
             # ── Logging ─────────────────────────────────────────────
             iter_time = time.time() - iter_start
             elapsed   = time.time() - start_time
@@ -273,6 +319,7 @@ class OnPolicyRunner:
 
             log_row = {
                 "iteration":         iteration,
+                "action_std_mean":   round(float(self.actor_critic.log_std.exp().mean()), 4),
                 "elapsed_s":         round(elapsed, 1),
                 "cmd_vel_min":       round(self.current_vel_min, 2),
                 "cmd_vel_max":       round(self.current_vel_max, 2),
@@ -297,6 +344,15 @@ class OnPolicyRunner:
                         round(recent.count(outcome) / len(recent), 4) if recent else None)
                 log_row['nav_waypoints_mean'] = (
                     round(float(np.mean(ep_waypoints_completed[-100:])), 3) if recent else None)
+                log_row['route_level'] = self.route_level if self.route_cfg.enabled else None
+                n_goals = len(self.env_cfg.waypoint.points)
+                for goal in range(n_goals):
+                    log_row[f'fail_at_goal{goal}'] = failure_goals.count(goal)
+                transitions = self.cfg.ppo.num_steps_per_env * self.env.num_envs
+                for key in diag_keys:
+                    log_row[f'mean_{key}'] = round(diag_sums[key] / transitions, 5)
+                for key in self.env.reward_term_names():
+                    log_row[f'rew_{key}'] = round(term_sums.get(key, 0.0) / transitions, 6)
 
             self._write_csv(log_row)
 
@@ -327,7 +383,8 @@ class OnPolicyRunner:
         import dataclasses
         import hashlib
         from pathlib import Path
-        sources = ('config.py', 'env.py', 'policy.py', 'ppo.py', 'storage.py', 'runner.py', 'vec_env.py')
+        sources = ('config.py', 'env.py', 'policy.py', 'ppo.py', 'storage.py', 'runner.py', 'vec_env.py',
+                   'routes.py', 'height_scan.py')
         source_hashes = {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
                          for name in sources}
         ckpt = {
@@ -341,6 +398,13 @@ class OnPolicyRunner:
             "learning_rate":   self.ppo.learning_rate,
             "current_vel_min": self.current_vel_min,
             "current_vel_max": self.current_vel_max,
+            "route_level":     self.route_level,
+            "route_updates":   self.route_updates,
+            "rng_state": {
+                # Plain Python types so torch.load(weights_only=True) still works.
+                "numpy": [v.tolist() if isinstance(v, np.ndarray) else v for v in np.random.get_state()],
+                "torch": torch.get_rng_state(),
+            },
         }
         path = os.path.join(self.log_dir, f"ckpt_{iteration:06d}.pt")
         torch.save(ckpt, path)
@@ -360,7 +424,49 @@ class OnPolicyRunner:
             self.current_vel_min = ckpt.get("current_vel_min", self.current_vel_min)
             self.env.set_command_range(self.current_vel_min, self.current_vel_max)
             print(f"  [OK] Restored curriculum velocity range: [{self.current_vel_min:.2f}, {self.current_vel_max:.2f}] m/s")
+        # Older checkpoints lack the counter; their runs started at iteration 0, so updates = iteration + 1.
+        self.route_updates = int(ckpt.get("route_updates", ckpt.get("iteration", -1) + 1))
+        if "route_level" in ckpt and self.env_cfg.waypoint.route.enabled:
+            self.route_level = float(ckpt["route_level"])
+            self.env.set_route_level(self.route_level)
+            print(f"  [OK] Restored route-curriculum level {self.route_level:.2f}")
+        if "rng_state" in ckpt:
+            name, keys, pos, has_gauss, cached = ckpt["rng_state"]["numpy"]
+            np.random.set_state((name, np.asarray(keys, dtype=np.uint32), pos, has_gauss, cached))
+            torch.set_rng_state(ckpt["rng_state"]["torch"])
         print(f"  [OK] Resumed from {path} (iter {self.current_iter})")
+
+    def init_weights_from(self, path: str):
+        """Warm start: copy actor-critic weights only. Fresh optimizer, iteration 0, own seed/RNG.
+
+        If this run has more observation inputs than the checkpoint (Phase 4 height scan appended
+        last), the first actor/critic layers are widened with zero columns, so the initial policy
+        and value function are exactly the checkpoint's.
+        """
+        ckpt = torch.load(path, map_location=self.device)
+        state = ckpt["actor_critic"]
+        old_in = state["actor.0.weight"].shape[1]
+        if old_in != self.env.obs_dim:
+            state = widen_input_state_dict(state, self.actor_critic)
+            print(f"  [OK] Widened input layers {old_in} -> {self.env.obs_dim} (new columns zero)")
+        self.actor_critic.load_state_dict(state)
+        self._apply_std_cap(0)
+        print(f"  [OK] Initialised actor-critic weights from {path} (fresh optimizer, iter 0)")
+
+    def std_cap(self, updates: int) -> float:
+        """Current action-std cap (0.0 = disabled)."""
+        pc = self.cfg.policy
+        start, end = float(getattr(pc, "std_cap_start", 0.0)), float(getattr(pc, "std_cap_end", 0.0))
+        if start <= 0.0 and end <= 0.0:
+            return 0.0
+        frac = min(1.0, updates / max(1, int(getattr(pc, "std_cap_iters", 1000))))
+        return start + (end - start) * frac
+
+    def _apply_std_cap(self, updates: int):
+        cap = self.std_cap(updates)
+        if cap > 0.0:
+            with torch.no_grad():
+                self.actor_critic.log_std.clamp_(max=float(np.log(cap)))
 
     # ------------------------------------------------------------------
     # Helpers

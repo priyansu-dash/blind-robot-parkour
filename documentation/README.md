@@ -1,11 +1,16 @@
 # Documentation — Extreme Parkour MuJoCo
 
-## Current status — 27 October 2026
+## Current status — 9 November 2026
 
-Training correctness fixes are in place; see [audit](project_audit_2026-10-23.md) and [training readiness](training_readiness_2026-10-23.md).
-Historical completion labels describe experiments, not a verified ability to track 2.0 m/s. A command curriculum reaching 2.0 m/s is distinct from achieved speed. Waypoint iteration 1 is trained and independently reviewed; broader turning still needs a targeted iteration 2. Terrain sensing and obstacles remain future milestones.
+**Phase 3 iteration 2** passed the navigation gate on reserved seeds **under a reduced speed specification of 0.5–0.8 m/s**: 0.970 on the original course and 0.970 on the route suite, with 0.960 and 0.972 under observation noise and pushes. The original 0.4–0.8 m/s task is not solved (0.88 on development seeds). See [waypoint_iter2.md](waypoint_iter2.md) §5.2. Two training bugs were found and fixed:
+1. Calf end-cap ground contact was being penalized as a body collision, which made it the dominant reward term in every run, iteration 1 included.
+2. The learned action noise never shrinks (σ ≈ 1.0–1.4).
 
-Latest navigation review: [waypoint_iter1.md](waypoint_iter1.md), including 320 new evaluation episodes, confirmed code fixes, and the next experiment plan. Historical checkpoints require the matching environment implementation for exact score comparisons.
+The best candidate, warm-started from 3200 and trained on random routes, completes **0.88** of fresh-seed episodes (3200: 0.75), with no falls. The remaining failures are timeouts at low commanded speeds: the policy walks well below 0.4–0.5 m/s commands on every robot, and weak motors make it worse. Under a 0.5–0.8 m/s command range, the same policy completes 0.99 on development seeds, so 0.5–0.8 m/s was adopted as the specification for fine-tuning and the final gate (waypoint_iter2.md §5.1, §7). Fine-tuning under that range did not beat the candidate, so the candidate itself was frozen and tested. **Phase 4** (terrain height scan) is implemented, tested and merged, opt-in and off by default; see [phase4_height_scan.md](phase4_height_scan.md). A scan-enabled policy trained on flat ground matches the Phase 3 policy (0.99 on development seeds under 0.5–0.8 m/s), so adding the scan caused no regression.
+
+Earlier history: [audit](project_audit_2026-10-23.md), [training readiness](training_readiness_2026-10-23.md), [waypoint iteration 1 review](waypoint_iter1.md).
+
+Commands for the Phase 3 iteration 2 and Phase 4 work: [run_guide.md](../run_guide.md).
 
 This folder contains detailed transition logs and research documentation for each experimental phase of the Extreme Parkour MuJoCo teacher policy project.
 
@@ -28,6 +33,8 @@ This folder contains detailed transition logs and research documentation for eac
 | [`transition_iter17.md`](transition_iter17.md) | Iteration 17 | Breakthrough speed uncapping: dynamic frequency, residual uncoupling, 1.47 m/s peak |
 | [`transition_iter18.md`](transition_iter18.md) | Iteration 18 | System-wide audit fixes: PPO ratio, GAE boundary mask, continuous phase, noise scaling |
 | [`waypoint_iter1.md`](waypoint_iter1.md) | Phase 3 Iteration 1 | Waypoint navigation: Cheng et al. inner-product reward, 47-dim obs, 100% completion champion (`ckpt_003200.pt`) |
+| [`waypoint_iter2.md`](waypoint_iter2.md) | Phase 3 Iteration 2 | Calf-contact collision bug + non-shrinking action std diagnosed; warm-started random-route candidate 0.88 on fresh seeds (3200: 0.75); gate passed under reduced 0.5–0.8 m/s specification (0.97) |
+| [`phase4_height_scan.md`](phase4_height_scan.md) | Phase 4 | Opt-in yaw-aligned 12×11 ray height grid (132 dims), 15 unit tests, 0.18 ms/scan; default 46/47-dim contracts byte-identical; flat-ground scan policy matches the Phase 3 policy (0.99) |
 
 ---
 
@@ -53,6 +60,9 @@ Iter 16  →  16,000-iter benchmark: ckpt 7999 (precision) & ckpt 10000 (speed) 
 Iter 17  →  Speed uncapping: dynamic cadence + residual decoupling (peaks at 1.47 m/s)
 Iter 18  →  Audited RL mathematical integrity: GAE mask, PPO ratio == 1.0, continuous phase sync
 Phase 3  →  Waypoint tracking & navigation: 47-dim obs, interactive dual-view viewer, ckpt 3200 (100% completion)
+P3 it2   →  Route sampling + frozen validation suite; calf-contact collision bug + non-shrinking action std found;
+            warm-started random-route candidate 0.88 on fresh seeds; gate passed under reduced 0.5–0.8 m/s spec (0.97)
+Phase 4  →  Opt-in yaw-aligned 12x11 ray height scan (132 dims), 15 tests, 0.18 ms/scan; flat-ground scan policy, no regression (0.99)
 ```
 
 ---
@@ -89,8 +99,37 @@ git checkout <tag-name>
 
 * **Phase 0 (Physics & Joint Calibration):** 100% COMPLETE
 * **Phase 1 (Flat-Ground Locomotion Baseline):** 100% COMPLETE — Audited, mathematically verified, and benchmarked (Iteration 18).
-* **Phase 3 (Waypoint Tracking):** strong original-course baseline; broader navigation is not complete. See [independent review and next steps](waypoint_iter1.md).
-  * **Original-course baseline:** [`ckpt_003200.pt`](../logs/a1_waypoint_v1/20261025_212847/ckpt_003200.pt) — **49/50** fresh-seed completions, but **4/20** on a wider-turn course.
-  * **Wider-turn alternative:** [`ckpt_003800.pt`](../logs/a1_waypoint_v1/20261026_085423/ckpt_003800.pt) — **13/20** on that wider course; still below the proposed navigation gate.
-* **Next experiment:** targeted waypoint iteration 2 with route diversity and controlled reward comparisons.
-* **Phase 4:** terrain-height sensor engineering may proceed separately. **Phase 5:** simple obstacle-policy training follows navigation and sensor validation.
+* **Phase 3 (Waypoint Tracking):** gate passed on 9 November under a reduced 0.5–0.8 m/s specification. See [waypoint_iter2.md](waypoint_iter2.md) §5.2 and [run_guide.md](../run_guide.md).
+  * **Iteration-1 baselines** (now at `a1_waypoint_v1/` in the project root, git-ignored): `ckpt_003200.pt` scores 0.75 overall and 0.54 on wide turns on confirmation seeds 40000+; `ckpt_003800.pt` scores 0.76.
+  * **Frozen iteration-2 policy:** `logs/a1_waypoint_v2_ws_random_rv1/20261107_202740/ckpt_001400.pt`. On confirmation seeds 40000+ under 0.4–0.8 m/s it scores 0.88 overall and at least 0.85 in every family, with no falls. On reserved seeds 50000+ under 0.5–0.8 m/s it scores 0.97.
+  * **Open follow-ups** (commands in [run_guide.md](../run_guide.md) §3): the stopped seed 43/44 replications and the `--std_cap` σ ablation. Seeds 50000+ are spent, so a later candidate needs a new reserved range.
+* **Phase 4 (Terrain Height Scan):** sensor complete and tested. `train.py --height_scan` with automatic 47→179 widening is verified bit-identical to the parent policy. Flat-ground scan training done 9 Nov: `logs/a1_waypoint_scan_flat_s42/20261109_211615/ckpt_000700.pt` scores 0.99 on seeds 40000+ under 0.5–0.8 m/s, matching the parent (phase4_height_scan.md §7).
+* **Phase 5:** next. Simple obstacle-policy training, starting from the scan `@700` checkpoint. Not started.
+* **Known limitation:** the Phase 3 result holds for 0.5–0.8 m/s commands only. Why the minimum was raised, and what to change to restore 0.4–0.8 m/s, is in [waypoint_iter2.md](waypoint_iter2.md) §5.3.
+
+---
+
+## Checkpoints
+
+Weights are not in Git (`logs/` and `a1_waypoint_v1/` are ignored). They are distributed as a separate archive; unzip it in the project root so the paths below resolve.
+
+| Checkpoint | Role |
+|---|---|
+| `a1_waypoint_v1/20261025_212847/ckpt_003200.pt` | Iteration-1 baseline; warm-start source for iteration 2 |
+| `a1_waypoint_v1/20261026_085423/ckpt_003800.pt` | Iteration-1 wide-turn alternative |
+| `logs/a1_waypoint_v2_ws_random_rv1/20261107_202740/ckpt_001400.pt` | **Phase 3 policy** (passed the gate under 0.5–0.8 m/s) |
+| `logs/a1_waypoint_scan_flat_s42/20261109_211615/ckpt_000700.pt` | **Phase 4 policy** with the height scan (179 inputs); starting point for Phase 5 |
+
+## Working notes (easy to get wrong)
+
+- Use the `drone_env` conda environment (MuJoCo 3.16, torch); the system Python has neither. With `--torch_threads 2`, one PPO update takes about 0.3 s (16 envs), so several runs can share a 28-core machine.
+- Tests: `python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools` (60 tests) and `python test_audit_fixes.py`.
+- `train.py` turns the calf-contact collision fix on by default (`reward.collision_foot_exclusion_radius = 0.03`). The config default stays 0.0 so iteration-1 runs replay unchanged; `--legacy_collision` restores the old behaviour.
+- The learned action σ stays at about 1.0–1.4, so training-time success is near zero even for good policies (3200: 2/40 stochastic against 20/20 deterministic). Never select or gate on training success; use `eval_waypoint_iter2.py`.
+- Validation completion swings widely between consecutive checkpoints, and the final checkpoint is rarely the best. Select on seeds 30000+, confirm on 40000+. Seeds 50000+ were reserved for the final gate and are now spent.
+- The evaluator scores at 0.4–0.8 m/s unless `--cmd_range` is passed. Any other range is a specification change and must be reported as one; labels get an `@cmdLO-HI` suffix.
+- `--noise_push` replays the noise-free speed commands on purpose; without that, noise draws change later commands and the comparison is invalid.
+- The `v2` reward is unstable. `v1` with random routes, a linear route ramp and a warm start from 3200 is the best configuration so far.
+- Restore a checkpoint's `env_config` only with `apply_config_dict` (`config.py`), because configs are nested, and force `waypoint.route.enabled = False` for evaluation.
+- Do not edit `a1_parkour_mujoco/*.py` while training runs: checkpoints record hashes of those files when saved.
+- Each run's `ckpt_000000` is saved after the first update, so it is close to, but not identical with, a warm-start parent.

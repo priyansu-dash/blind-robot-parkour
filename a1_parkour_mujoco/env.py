@@ -19,10 +19,12 @@ import numpy as np
 import mujoco
 
 from .config import A1EnvConfig, DEFAULT_JOINT_ANGLES, A1_DOF_NAMES
+from .height_scan import HeightScanner
 from .math_utils import (
     euler_from_quat_wxyz,
     quat_rotate_inverse,
 )
+from .routes import sample_route, cross_track_error
 
 
 def _find_model(path: str) -> str:
@@ -82,6 +84,9 @@ class A1FlatEnv:
 
         # Parse joints and actuator mappings
         self._parse_joints()
+        self._height_scanner = None
+        if getattr(getattr(self.cfg, "height_scan", None), "enabled", False):
+            self._height_scanner = HeightScanner(self.model, self.cfg.height_scan, self._trunk_body_id)
 
         # Default joint positions in policy order
         self._default_dof_pos = np.array(
@@ -112,6 +117,12 @@ class A1FlatEnv:
         self._effective_freq = getattr(self.cfg.control, "cpg_freq", 3.0)
 
         self._episode_sums: Dict[str, float] = {}
+
+        # Phase 3 iteration 2: training-only route sampling. The sampled course is written
+        # into this instance's cfg.waypoint.points at reset, so goal logic, the viewer and
+        # the recorder read it unchanged. VecA1FlatEnv deep-copies cfg per environment.
+        self._route_level = float(self.cfg.waypoint.route.initial_level)
+        self._route_start = np.asarray(self.cfg.init_state.pos[:2], dtype=float)
 
         self.reset()
 
@@ -156,6 +167,13 @@ class A1FlatEnv:
             for foot in self.FOOT_NAMES
         ]
 
+        # calf geom id -> same-leg foot geom id (for the foot-proximity collision exclusion)
+        self._calf_to_foot_geom = {}
+        for foot_name, foot_id in zip(self.FOOT_NAMES, self._ordered_foot_geom_ids):
+            calf_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, foot_name[:2] + "_calf_geom")
+            if calf_id >= 0 and foot_id >= 0:
+                self._calf_to_foot_geom[calf_id] = foot_id
+
         for g_id in range(self.model.ngeom):
             g_name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, g_id) or ""
             if any(foot in g_name for foot in self.FOOT_NAMES):
@@ -169,7 +187,8 @@ class A1FlatEnv:
 
     @property
     def observation_space_dim(self) -> int:
-        return self.cfg.obs.n_proprio + int(self.cfg.waypoint.enabled)
+        scan_dim = self._height_scanner.num_points if self._height_scanner is not None else 0
+        return self.cfg.obs.n_proprio + int(self.cfg.waypoint.enabled) + scan_dim
 
     @property
     def action_space_dim(self) -> int:
@@ -200,6 +219,16 @@ class A1FlatEnv:
 
         mujoco.mj_forward(self.model, self.data)
 
+        self._route_start = self.data.qpos[:2].copy()
+        if self.cfg.waypoint.enabled and self.cfg.waypoint.route.enabled:
+            start_yaw = self._get_roll_pitch_yaw()[2]
+            # Draw route randomness from the global NumPy stream (seeded by train.py) so a
+            # seeded run is reproducible; a per-call Generator wraps that stream.
+            rng = np.random.default_rng(np.random.randint(0, 2**31 - 1))
+            route = sample_route(rng, self.cfg.waypoint.route, self._route_level,
+                                 self._route_start, start_yaw, self.cfg.env.episode_length_s)
+            self.cfg.waypoint.points = tuple(tuple(float(v) for v in p) for p in route)
+
         # Reset episode state
         self._last_action = np.zeros(self.num_dof, dtype=np.float64)
         self._last_dof_vel = np.zeros(self.num_dof, dtype=np.float64)
@@ -214,6 +243,8 @@ class A1FlatEnv:
         self._command_countdown = int(self.cfg.command.resampling_time / self.policy_dt)
 
         self._resample_command()
+        if self._height_scanner is not None:
+            self._height_scanner.reset()
 
         return self._compute_obs()
 
@@ -224,6 +255,7 @@ class A1FlatEnv:
 
         # Decimation inner loop
         applied_torque_sq_sum = 0.0
+        saturated = 0
         for _ in range(self.cfg.sim.decimation):
             torques = self._compute_torques(action)
             clipped_torques = np.clip(
@@ -232,6 +264,7 @@ class A1FlatEnv:
                 self.cfg.control.torque_limit,
             )
             self.data.ctrl[self._actuator_indices] = clipped_torques
+            saturated += int(np.sum(np.abs(torques) >= self.cfg.control.torque_limit))
             mujoco.mj_step(self.model, self.data)
             # These XML motors have unit gear: actuator force is joint torque.
             applied_torque_sq_sum += float(np.sum(
@@ -267,15 +300,27 @@ class A1FlatEnv:
             fall_penalty = -10.0
             rew_dict["termination"] = fall_penalty
 
+        reward_clipped = bool(self.cfg.reward.only_positive_rewards and reward < 0.0)
         if self.cfg.reward.only_positive_rewards:
             reward = max(0.0, reward)
 
         reward += fall_penalty
         success = False
+        active_goal = int(getattr(self, "_waypoint_index", 0))
+        cross_track = 0.0
+        if self.cfg.waypoint.enabled:
+            index = min(active_goal, len(self.cfg.waypoint.points) - 1)
+            seg_start = self._route_start if index == 0 else self.cfg.waypoint.points[index - 1]
+            cross_track = cross_track_error(self.data.qpos[:2], seg_start, self.cfg.waypoint.points[index])
         if self.cfg.waypoint.enabled and not (term_info["fell"] or term_info["yaw_fail"]):
             if self._goal_distance() <= self.cfg.waypoint.acceptance_radius:
                 self._waypoint_index += 1
                 success = self._waypoint_index == len(self.cfg.waypoint.points)
+                # Iteration-2 event rewards (0.0 by default), after clipping like the failure penalty.
+                bonus = self.cfg.reward.course_bonus if success else self.cfg.reward.waypoint_bonus
+                if bonus:
+                    reward += bonus
+                    rew_dict["course_bonus" if success else "waypoint_bonus"] = bonus
                 if success:
                     done = True
                     term_info["timeout"] = False
@@ -304,6 +349,11 @@ class A1FlatEnv:
             "reward_breakdown": rew_dict,
             "success": success,
             "waypoints_reached": self._waypoint_index,
+            "active_goal": active_goal,
+            "cross_track_error": float(cross_track),
+            "goal_heading_error": float(abs(self._heading_error())) if self.cfg.waypoint.enabled else 0.0,
+            "reward_clipped": reward_clipped,
+            "torque_saturation": saturated / float(self.num_dof * self.cfg.sim.decimation),
             "episode_sums": self._episode_sums.copy(),
             "fwd_vel": fwd_vel,
             "cmd_vel_x": transition_cmd,
@@ -394,6 +444,10 @@ class A1FlatEnv:
 
         if self.cfg.waypoint.enabled:
             parts.append(np.array([self._goal_distance()]))
+        if self._height_scanner is not None:
+            # Phase 4 terrain heights, appended last; noise below touches only indices < 30.
+            parts.append(self._height_scanner.observe(
+                self.data, self._get_base_pos(), self._get_roll_pitch_yaw()[2], self._episode_steps))
         obs = np.concatenate(parts)
 
         if cfg.add_noise:
@@ -597,10 +651,15 @@ class A1FlatEnv:
 
     def _count_penalised_contacts(self) -> float:
         count = 0
+        radius = float(getattr(self.cfg.reward, "collision_foot_exclusion_radius", 0.0))
         for ci in range(self.data.ncon):
             contact = self.data.contact[ci]
             for gid in (contact.geom1, contact.geom2):
                 if gid in self._penalised_geom_ids:
+                    foot = self._calf_to_foot_geom.get(gid)
+                    if (radius > 0.0 and foot is not None and
+                            np.linalg.norm(contact.pos - self.data.geom_xpos[foot]) <= radius):
+                        break   # calf end cap at the foot: ordinary foot contact
                     count += 1
                     break
         return float(count)
@@ -676,6 +735,10 @@ class A1FlatEnv:
     def _resample_command(self):
         lo, hi = self.cfg.command.lin_vel_x_range
         self._cmd_vel_x = np.random.uniform(lo, hi)
+
+    def set_route_level(self, level: float):
+        """Set the route-curriculum level in [0, 1]; takes effect at the next reset."""
+        self._route_level = float(np.clip(level, 0.0, 1.0))
 
     def set_command_range(self, lo: float, hi: float):
         """Update velocity command range for curriculum learning."""

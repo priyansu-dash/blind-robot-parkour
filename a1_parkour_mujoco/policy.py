@@ -85,7 +85,10 @@ class ActorCritic(nn.Module):
         critic_hidden_dims: Tuple[int, ...] = (512, 256, 128),
         activation: str = "elu",
         init_noise_std: float = 1.0,
+        **training_only_config,
     ):
+        # Saved checkpoints store the whole PolicyConfig (including training-only fields such as
+        # the std cap) and loaders pass it as **policy_config; those extra keys are ignored here.
         super().__init__()
         act = get_activation(activation)
 
@@ -141,3 +144,33 @@ class ActorCritic(nn.Module):
     def reset(self, dones=None):
         """No-op (only needed for recurrent policies)."""
         pass
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: function-preserving input widening (47 -> 47 + scan)
+# ---------------------------------------------------------------------------
+
+def widen_input_state_dict(old_state: dict, model: "ActorCritic") -> dict:
+    """Adapt a checkpoint state dict to a model with more observation inputs.
+
+    New observation entries must be APPENDED after the old ones (the height scan is appended
+    last). The first Linear layer of the actor and of the critic keep their old columns, and the
+    new columns are zero, so at initialization the widened network computes exactly the old
+    function regardless of the new inputs. Every other tensor must match in shape.
+    """
+    target = model.state_dict()
+    out = {}
+    for key, new_t in target.items():
+        if key not in old_state:
+            raise KeyError(f"checkpoint lacks '{key}'")
+        old_t = old_state[key]
+        if old_t.shape == new_t.shape:
+            out[key] = old_t.clone()
+        elif (key in ("actor.0.weight", "critic.0.weight") and old_t.dim() == 2
+              and old_t.shape[0] == new_t.shape[0] and old_t.shape[1] < new_t.shape[1]):
+            widened = torch.zeros_like(new_t)
+            widened[:, :old_t.shape[1]] = old_t
+            out[key] = widened
+        else:
+            raise ValueError(f"cannot adapt '{key}': {tuple(old_t.shape)} -> {tuple(new_t.shape)}")
+    return out

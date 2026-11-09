@@ -264,6 +264,37 @@ class HeightScanConfig:
 
 
 @dataclass
+class TerrainConfig:
+    """Phase 5 obstacle terrain with a per-type difficulty curriculum (see terrain.py). Opt-in.
+
+    Ported from the team's parkour environment (Extreme Parkour terrain generator): one obstacle
+    on a straight course, `obstacle_x` metres ahead of the start, with difficulty levels
+    0 .. num_levels-1 per obstacle type. Size = lo + (hi - lo) * level / (num_levels - 1).
+    """
+    enabled: bool = False
+    types: Tuple[str, ...] = ("flat", "hurdle", "step", "gap")
+    weights: Tuple[float, ...] = (0.25, 0.25, 0.25, 0.25)   # per-episode sampling weights
+    obstacle_x: float = 2.5           # hurdle centre, step edge and gap near edge [m]
+    hurdle_length: float = 0.2        # along the course (2.40 .. 2.60 m by default)
+    pit_depth: float = 0.5            # gap floor below the running surface [m]
+    hurdle_height: Tuple[float, float] = (0.03, 0.20)   # level 0 .. max level [m]
+    step_height: Tuple[float, float] = (0.02, 0.20)
+    gap_width: Tuple[float, float] = (0.05, 0.40)
+    num_levels: int = 10
+    initial_level: int = 0
+    curriculum: bool = True
+    # Level up when the base got past obstacle_x + promote_margin during the episode (3.2 m);
+    # level down when it never got past obstacle_x - demote_margin (2.3 m). Otherwise unchanged.
+    promote_margin: float = 0.7
+    demote_margin: float = 0.2
+    # Obstacle courses: approach, landing and final goals. Flat episodes keep the normal course
+    # (random routes when route sampling is on).
+    goals: Tuple[Tuple[float, float], ...] = ((1.8, 0.0), (3.2, 0.0), (5.5, 0.0))
+    fixed_type: str = ""              # evaluation: always this type ("" = sample by weight)
+    fixed_level: int = -1             # evaluation: always this level (>= 0 disables the curriculum)
+
+
+@dataclass
 class A1EnvConfig:
     """Master config — aggregates all sub-configs."""
     sim: SimConfig          = field(default_factory=SimConfig)
@@ -278,6 +309,7 @@ class A1EnvConfig:
     env: EnvConfig          = field(default_factory=EnvConfig)
     waypoint: WaypointConfig = field(default_factory=WaypointConfig)
     height_scan: HeightScanConfig = field(default_factory=HeightScanConfig)
+    terrain: TerrainConfig = field(default_factory=TerrainConfig)
 
     # Path to the A1 MuJoCo XML.  Can be overridden at launch.
     model_path: str = "assets/a1/a1.xml"

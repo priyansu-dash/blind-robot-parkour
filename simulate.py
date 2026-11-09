@@ -147,6 +147,7 @@ def _restore_checkpoint_config(cfg, checkpoint_path):
     from a1_parkour_mujoco.config import apply_config_dict
     apply_config_dict(cfg, checkpoint.get("env_config", {}))
     cfg.waypoint.route.enabled = False   # route sampling is training-only
+    cfg.terrain.enabled = False          # flat viewer; obstacles: viz_height_scan.py --course
     return checkpoint
 
 

@@ -20,6 +20,7 @@ import mujoco
 
 from .config import A1EnvConfig, DEFAULT_JOINT_ANGLES, A1_DOF_NAMES
 from .height_scan import HeightScanner
+from . import terrain as terrain_mod
 from .math_utils import (
     euler_from_quat_wxyz,
     quat_rotate_inverse,
@@ -67,7 +68,14 @@ class A1FlatEnv:
 
         # Load MuJoCo model
         resolved_path = _find_model(self.cfg.model_path)
-        self.model = mujoco.MjModel.from_xml_path(resolved_path)
+        self._terrain = None
+        if getattr(getattr(self.cfg, "terrain", None), "enabled", False):
+            # Phase 5: lowered floor plus runway / landing / hurdle boxes (terrain.py).
+            with open(resolved_path) as f:
+                xml = terrain_mod.terrain_xml(f.read(), self.cfg.terrain)
+            self.model = mujoco.MjModel.from_xml_string(xml)
+        else:
+            self.model = mujoco.MjModel.from_xml_path(resolved_path)
         self.data = mujoco.MjData(self.model)
 
         # Set physics timestep and gravity from config
@@ -84,6 +92,8 @@ class A1FlatEnv:
 
         # Parse joints and actuator mappings
         self._parse_joints()
+        if getattr(getattr(self.cfg, "terrain", None), "enabled", False):
+            self._terrain = terrain_mod.ObstacleTerrain(self.model, self.cfg.terrain)
         self._height_scanner = None
         if getattr(getattr(self.cfg, "height_scan", None), "enabled", False):
             self._height_scanner = HeightScanner(self.model, self.cfg.height_scan, self._trunk_body_id)
@@ -123,6 +133,8 @@ class A1FlatEnv:
         # the recorder read it unchanged. VecA1FlatEnv deep-copies cfg per environment.
         self._route_level = float(self.cfg.waypoint.route.initial_level)
         self._route_start = np.asarray(self.cfg.init_state.pos[:2], dtype=float)
+        # Course used by flat-terrain episodes when route sampling is off.
+        self._base_points = tuple(tuple(float(v) for v in p) for p in self.cfg.waypoint.points)
 
         self.reset()
 
@@ -202,6 +214,11 @@ class A1FlatEnv:
         # Domain randomisation
         self._resample_dr()
 
+        # Phase 5: apply the previous episode's level rule, then pick this episode's terrain.
+        # Only drawn when terrain is enabled, so terrain-off runs keep their random stream.
+        if self._terrain is not None:
+            self._terrain.start_episode()
+
         # Set initial base position and orientation
         self.data.qpos[:3] = np.array(self.cfg.init_state.pos, dtype=float)
         self.data.qpos[3:7] = np.array(self.cfg.init_state.quat_wxyz, dtype=float)
@@ -220,7 +237,12 @@ class A1FlatEnv:
         mujoco.mj_forward(self.model, self.data)
 
         self._route_start = self.data.qpos[:2].copy()
-        if self.cfg.waypoint.enabled and self.cfg.waypoint.route.enabled:
+        if self._terrain is not None and self._terrain.kind != "flat":
+            # Obstacle course: approach, landing and final goals on a straight line.
+            self.cfg.waypoint.points = tuple(tuple(float(v) for v in p) for p in self.cfg.terrain.goals)
+        elif self._terrain is not None and not self.cfg.waypoint.route.enabled:
+            self.cfg.waypoint.points = self._base_points
+        elif self.cfg.waypoint.enabled and self.cfg.waypoint.route.enabled:
             start_yaw = self._get_roll_pitch_yaw()[2]
             # Draw route randomness from the global NumPy stream (seeded by train.py) so a
             # seeded run is reproducible; a per-call Generator wraps that stream.
@@ -273,6 +295,8 @@ class A1FlatEnv:
 
         self._episode_steps += 1
         self._step_count += 1
+        if self._terrain is not None:
+            self._terrain.track(float(self.data.qpos[0]))
 
         # Advance continuous gait phase accumulator
         base_freq = getattr(self.cfg.control, "cpg_freq", 2.5)
@@ -362,6 +386,8 @@ class A1FlatEnv:
             "tracking_rew": float(rew_dict.get("tracking_goal_vel", 0.0) / (self.cfg.reward.tracking_goal_vel * self.policy_dt + 1e-6)),
             **term_info,
         }
+        if self._terrain is not None:
+            info.update(self._terrain.info())
 
         return obs, float(reward), bool(done), info
 
@@ -388,6 +414,11 @@ class A1FlatEnv:
 
     def _get_base_pos(self) -> np.ndarray:
         return self.data.qpos[:3].copy()
+
+    def _height_above_ground(self, base_pos: np.ndarray) -> float:
+        if self._terrain is None:
+            return float(base_pos[2])
+        return float(base_pos[2] - self._terrain.surface_height(float(base_pos[0])))
 
     def _get_base_quat(self) -> np.ndarray:
         return self.data.qpos[3:7].copy()
@@ -604,7 +635,9 @@ class A1FlatEnv:
 
         # 4. Base height maintenance
         target_height = getattr(rc, "target_base_height", 0.26)
-        r_height = float(-((base_pos[2] - target_height) ** 2))
+        # On terrain, height is measured above the running surface under the base (a gap counts
+        # as surface level), so standing on a step is not penalized as standing too high.
+        r_height = float(-((self._height_above_ground(base_pos) - target_height) ** 2))
 
         # 5. Alive reward
         r_alive = 1.0
@@ -681,6 +714,13 @@ class A1FlatEnv:
         if self.cfg.waypoint.enabled and self._goal_distance() <= self.cfg.waypoint.acceptance_radius:
             yaw_fail = False
         height_fail = base_z < self.cfg.term.height_min
+        if self._terrain is not None:
+            # Also fail when the body is down on a raised surface. The lowest surface from 0.45 m
+            # behind to 0.25 m ahead of the base (the rear feet sit ~0.2-0.3 m behind it) is used,
+            # so climbing a step or crossing a hurdle is not counted as a fall.
+            x = float(self._get_base_pos()[0])
+            ground = min(self._terrain.surface_height(x + dx) for dx in (-0.45, -0.25, 0.0, 0.25))
+            height_fail = height_fail or (base_z - ground) < self.cfg.term.height_min
         timeout = self._episode_steps >= self.max_steps
 
         fell = bool(roll_fail or pitch_fail or height_fail)

@@ -72,6 +72,13 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--height_scan", action="store_true",
                    help="Append the 132-point terrain height scan to the observation (47 -> 179 with --waypoints)")
     p.add_argument("--height_scan_update_every", type=int, default=1, help="Scan refresh period in policy steps")
+    p.add_argument("--terrain", action="store_true",
+                   help="Phase 5: obstacle terrain (flat/hurdle/step/gap) with a per-type level curriculum")
+    p.add_argument("--terrain_weights", type=float, nargs=4, default=None, metavar=("FLAT", "HURDLE", "STEP", "GAP"),
+                   help="Per-episode terrain sampling weights (default 0.25 each)")
+    p.add_argument("--terrain_initial_level", type=int, default=0, help="Starting level 0-9 for every obstacle type")
+    p.add_argument("--terrain_fixed_level", type=int, default=-1,
+                   help="Keep every obstacle at this level (disables the terrain curriculum)")
     p.add_argument("--legacy_collision", action="store_true",
                    help="Count calf end-cap ground contact as collision (pre-iteration-2 behaviour)")
     return p.parse_args()
@@ -140,6 +147,21 @@ def train(args: argparse.Namespace):
         env_cfg.command.lin_vel_x_range = (lo, hi)
         env_cfg.curriculum.initial_vel_x_range = (lo, hi)
         env_cfg.waypoint.route.feasible_speed = lo
+    if args.terrain:
+        if not args.waypoints:
+            raise SystemExit("--terrain requires --waypoints")
+        env_cfg.terrain.enabled = True
+        if args.terrain_weights is not None:
+            env_cfg.terrain.weights = tuple(args.terrain_weights)
+        env_cfg.terrain.initial_level = args.terrain_initial_level
+        env_cfg.terrain.fixed_level = args.terrain_fixed_level
+        from a1_parkour_mujoco.terrain import validate as validate_terrain
+        try:
+            validate_terrain(env_cfg.terrain)
+        except ValueError as e:
+            raise SystemExit(f"terrain: {e}")
+        if not args.height_scan:
+            print("[train] WARNING: --terrain without --height_scan trains a blind policy")
     if args.height_scan:
         env_cfg.height_scan.enabled = True
         env_cfg.height_scan.update_every = args.height_scan_update_every

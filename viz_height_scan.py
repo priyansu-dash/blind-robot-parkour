@@ -21,6 +21,7 @@ Examples:
   python viz_height_scan.py --terrain mixed --checkpoint <ckpt.pt>             # a policy drives
   python viz_height_scan.py --terrain mixed --record scan.mp4 --duration 15    # offscreen MP4
   python viz_height_scan.py --terrain step --static --x 1.0 --png scan.png     # still frame
+  python viz_height_scan.py --course hurdle --level 5 --checkpoint <ckpt.pt>   # Phase 5 obstacle
 A 47-input checkpoint is widened with zero scan weights, so it behaves exactly as trained.
 """
 import argparse
@@ -160,10 +161,20 @@ def make_env_and_policy(args):
         ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
         apply_config_dict(cfg, ckpt.get("env_config", {}))
     here = os.path.dirname(os.path.abspath(__file__))
-    cfg.model_path = build_model_file(os.path.join(here, "assets", "a1", "a1.xml"), args.terrain)
     cfg.waypoint.enabled = True
     cfg.waypoint.route.enabled = False
-    cfg.waypoint.points = ((2.0, 0.0), (4.0, 0.0), (6.0, 0.0))
+    if args.course:
+        # Phase 5 training terrain at a fixed level (terrain.py), on its straight obstacle course.
+        cfg.model_path = os.path.join(here, "assets", "a1", "a1.xml")
+        cfg.terrain.enabled = True
+        cfg.terrain.fixed_type = args.course
+        cfg.terrain.fixed_level = args.level
+        cfg.terrain.curriculum = False
+        cfg.waypoint.points = cfg.terrain.goals
+    else:
+        cfg.terrain.enabled = False
+        cfg.model_path = build_model_file(os.path.join(here, "assets", "a1", "a1.xml"), args.terrain)
+        cfg.waypoint.points = ((2.0, 0.0), (4.0, 0.0), (6.0, 0.0))
     cfg.height_scan.enabled = True
     cfg.obs.add_noise = False
     cfg.domain_rand.push_robots = False
@@ -202,6 +213,10 @@ def act(env, policy, obs):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--terrain", choices=("flat", "step", "gap", "ramp", "mixed"), default="mixed")
+    ap.add_argument("--course", choices=("flat", "hurdle", "step", "gap"), default=None,
+                    help="Phase 5 training obstacle (overrides --terrain); size set by --level")
+    ap.add_argument("--level", type=int, default=0,
+                    help="obstacle level 0-9: hurdle 3-20 cm, step 2-20 cm, gap 5-40 cm")
     ap.add_argument("--checkpoint", default=None, help="policy to drive the robot (default: CPG gait)")
     ap.add_argument("--static", action="store_true", help="freeze the robot at --x / --yaw (no physics)")
     ap.add_argument("--x", type=float, default=1.0, help="static base x [m]")
@@ -219,7 +234,7 @@ def main():
     if args.static:
         place_static(env, args.x, args.yaw)
         obs = env._compute_obs()
-    print(f"terrain={args.terrain}  obs_dim={env.observation_space_dim}  "
+    print(f"terrain={(args.course + " level " + str(args.level)) if args.course else args.terrain}  obs_dim={env.observation_space_dim}  "
           f"driver={'checkpoint' if policy is not None else 'CPG gait'}  static={args.static}")
 
     def advance():
@@ -234,6 +249,9 @@ def main():
         return done
 
     if args.record or args.png:
+        out_dir = os.path.dirname(args.record or args.png)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
         from PIL import Image
         W, H, PANEL = 800, 608, 368      # 1168 x 608: multiples of 16 for H.264
         env.model.vis.global_.offwidth = max(env.model.vis.global_.offwidth, W)

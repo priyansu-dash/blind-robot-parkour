@@ -23,7 +23,7 @@ Checkpoints:
 ## 1. Tests
 
 ```bash
-python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools -v   # 60 tests
+python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools test_terrain -v   # 78 tests
 python test_audit_fixes.py                                                              # 8 audit checks
 ```
 
@@ -353,3 +353,88 @@ python make_gif.py media/phase4_scan_ramp.mp4 media/phase4_scan_ramp.gif
 ```
 
 The Phase 4 policy was trained on flat ground only; the 5 cm ramp is low enough that it crosses it, but it has not learned to use the scan yet.
+
+## 7. Phase 5: obstacle terrain (hurdle, step, gap) with a level curriculum
+
+Background, baselines and limits: [documentation/phase5_terrain.md](documentation/phase5_terrain.md). The terrain is opt-in (`--terrain`); everything above is unaffected.
+
+### New options
+
+| Option | Meaning |
+|---|---|
+| `train.py --terrain` | Each episode samples flat, hurdle, step or gap (0.25 each). Obstacle episodes use a straight course with goals at 1.8, 3.2 and 5.5 m and the obstacle at 2.5 m; flat episodes keep the random routes. Needs `--waypoints`; use with `--height_scan`. |
+| `--terrain_weights F H S G` | Sampling weights for flat, hurdle, step, gap |
+| `--terrain_initial_level N` | Starting level 0–9 for every obstacle type (also what `--resume` restarts from) |
+| `--terrain_fixed_level N` | Keep every obstacle at level N (no curriculum) |
+| `eval_terrain.py` | Crossing and success rates per obstacle type and level (default levels 0, 3, 6, 9; 0.5–0.8 m/s) |
+| `viz_height_scan.py --course hurdle\|step\|gap --level N` | Watch a training obstacle at a given level |
+
+Levels: hurdle 3 → 20 cm, step 2 → 20 cm, gap 5 → 40 cm. An environment's level for a type rises after an episode whose base got past 3.2 m, and falls after one that never reached 2.3 m. The training log has `terrain_<type>_level` and `terrain_<type>_cross_rate` columns, also printed every 10 updates.
+
+### 7.1 Train and validate (run in one terminal)
+
+**Step 0: setup**
+
+```bash
+conda activate drone_env
+
+P=logs/a1_waypoint_scan_flat_s42/20261109_211615/ckpt_000700.pt   # parent: Phase 4 scan policy
+NAME=a1_terrain_v1
+SPEC="--cmd_range 0.5 0.8"
+TV=logs/terrain_validation
+
+# Prints the N checkpoints with the highest mean crossing rate over hurdle, step and gap
+ttop() { python - "$1" "$2" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1] + "/summary.json"))["summary"].values()
+score = lambda r: sum(r["by_type"][k]["cross_rate"] for k in ("hurdle", "step", "gap")) / 3
+ranked = sorted((r for r in s if not r["checkpoint"].endswith("ckpt_000000.pt")), key=score, reverse=True)
+print(" ".join(r["checkpoint"] for r in ranked[:int(sys.argv[2])]))
+PY
+}
+```
+
+**Step 1: train three seeds in parallel** (3,000 updates each, about 25–35 minutes)
+
+```bash
+for s in 42 43 44; do
+  python train.py --waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+      --init_from $P --max_iter 3000 --seed $s $SPEC --save_interval 100 --torch_threads 2 \
+      --experiment ${NAME}_s$s &
+done; wait
+```
+
+While it runs, `tail -f logs/${NAME}_s42/*/training_log.csv` or the console shows the level and crossing rate per type. Training-time crossing is noisy and understated (exploration noise is on); use the evaluation below to judge.
+
+**Step 2: select on seeds 30000+** (every 200th checkpoint, 10 episodes per type and level)
+
+```bash
+python eval_terrain.py --runs "logs/${NAME}_s*" --every 200 --episodes 10 --workers 16 $SPEC --out $TV/${NAME}_select
+CANDIDATES=$(ttop $TV/${NAME}_select 3); echo $CANDIDATES
+```
+
+**Step 3: confirm on seeds 40000+ against the baselines** (40 episodes per type and level)
+
+```bash
+python eval_terrain.py --seed_base 40000 --episodes 40 --workers 16 $SPEC \
+    --checkpoints $P $CANDIDATES --cpg_reference $P --out $TV/${NAME}_confirm
+C=$(ttop $TV/${NAME}_confirm 1); echo "best: $C"
+```
+
+Success for Phase 5 (plan Gate 4): `$C` crosses clearly more often than both the parent and `zero_residual_cpg`, for example at level 3 where the parent crosses almost never. `summary.json` has Wilson intervals per cell (`cross_wilson95`).
+
+**Step 4: flat navigation must not regress** (the Phase 3 route suite; the parent scored 0.99)
+
+```bash
+python eval_waypoint_iter2.py --seed_base 40000 --episodes 40 $SPEC --workers 16 --checkpoints $P $C \
+    --out logs/waypoint_v2_validation/${NAME}_flat_check
+```
+
+**Step 5: watch it**
+
+```bash
+python viz_height_scan.py --course hurdle --level 3 --checkpoint $C
+python viz_height_scan.py --course gap --level 3 --checkpoint $C --record media/phase5_gap_L3.mp4 --duration 12
+```
+
+Paste the step 3 and step 4 tables back for the analysis.

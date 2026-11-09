@@ -164,6 +164,7 @@ class OnPolicyRunner:
         ep_lens_completed: list = []
         ep_outcomes_completed: list = []
         ep_waypoints_completed: list = []
+        ep_terrain_completed: list = []      # (type, level, crossed) per finished obstacle episode
         ep_outcomes_since_route_change: list = []
         diag_keys = ("cross_track_error", "goal_heading_error", "torque_saturation", "reward_clipped")
 
@@ -243,6 +244,9 @@ class OnPolicyRunner:
                         ep_outcomes_completed.append(outcome)
                         ep_outcomes_since_route_change.append(outcome)
                         ep_waypoints_completed.append(info.get('waypoints_reached', 0))
+                        if 'terrain_type' in info:
+                            ep_terrain_completed.append((info['terrain_type'], int(info['terrain_level']),
+                                                         bool(info['terrain_crossed'])))
                         if outcome != 'success':
                             failure_goals.append(int(info.get('active_goal', 0)))
                     ep_rew_buf[done_ids] = 0.0
@@ -353,6 +357,14 @@ class OnPolicyRunner:
                     log_row[f'mean_{key}'] = round(diag_sums[key] / transitions, 5)
                 for key in self.env.reward_term_names():
                     log_row[f'rew_{key}'] = round(term_sums.get(key, 0.0) / transitions, 6)
+            if getattr(getattr(self.env_cfg, "terrain", None), "enabled", False):
+                # Last 100 finished episodes of each obstacle type: level at that episode and
+                # the fraction that got past the landing point.
+                ep_terrain_completed = ep_terrain_completed[-2000:]
+                for kind in ("hurdle", "step", "gap"):
+                    rows = [r for r in ep_terrain_completed if r[0] == kind][-100:]
+                    log_row[f'terrain_{kind}_level'] = round(float(np.mean([r[1] for r in rows])), 2) if rows else None
+                    log_row[f'terrain_{kind}_cross_rate'] = round(float(np.mean([r[2] for r in rows])), 3) if rows else None
 
             self._write_csv(log_row)
 
@@ -368,6 +380,10 @@ class OnPolicyRunner:
                     f"sl={log_row['surrogate_loss']:.4f}  "
                     f"[{iter_time:.2f}s]"
                 )
+                if log_row.get('terrain_hurdle_level') is not None or log_row.get('terrain_gap_level') is not None:
+                    print("        terrain level / cross rate: " + "  ".join(
+                        f"{k} {log_row[f'terrain_{k}_level']}/{log_row[f'terrain_{k}_cross_rate']}"
+                        for k in ("hurdle", "step", "gap")))
 
             # ── Checkpoint ──────────────────────────────────────────
             if iteration % self.cfg.ppo.save_interval == 0 or iteration == max_iterations - 1:
@@ -384,7 +400,7 @@ class OnPolicyRunner:
         import hashlib
         from pathlib import Path
         sources = ('config.py', 'env.py', 'policy.py', 'ppo.py', 'storage.py', 'runner.py', 'vec_env.py',
-                   'routes.py', 'height_scan.py')
+                   'routes.py', 'height_scan.py', 'terrain.py')
         source_hashes = {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
                          for name in sources}
         ckpt = {

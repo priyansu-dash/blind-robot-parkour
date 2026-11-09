@@ -88,6 +88,7 @@ def _load(path, cmd_range=None, noise_push=False):
     cfg = apply_config_dict(A1EnvConfig(), ckpt["env_config"])
     cfg.waypoint.enabled = True
     cfg.waypoint.route.enabled = False      # fixed validation courses only
+    cfg.terrain.enabled = False             # the route suite is flat ground; eval_terrain.py covers obstacles
     cfg.command.lin_vel_x_range = tuple(cmd_range) if cmd_range else STANDARD_CMD_RANGE
     cfg.obs.add_noise = bool(noise_push)
     cfg.domain_rand.push_robots = bool(noise_push)

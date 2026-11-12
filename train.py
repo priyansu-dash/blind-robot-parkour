@@ -79,6 +79,43 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--terrain_initial_level", type=int, default=0, help="Starting level 0-9 for every obstacle type")
     p.add_argument("--terrain_fixed_level", type=int, default=-1,
                    help="Keep every obstacle at this level (disables the terrain curriculum)")
+    p.add_argument("--terrain_reward", action="store_true",
+                   help="Phase 5 terrain reward t1: anti-stall termination, crossing bonus, relaxed posture "
+                        "penalties in the obstacle zone, feet_stumble (documentation/phase5_terrain.md section 7)")
+    p.add_argument("--cross_bonus", type=float, default=None, help="Terrain reward: crossing bonus (default 5.0)")
+    p.add_argument("--stall", type=float, nargs=2, default=None, metavar=("WINDOW_S", "MIN_PROGRESS_M"),
+                   help="Terrain reward: stall window [s] and minimum progress [m] (default 1.5 0.15)")
+    p.add_argument("--stall_penalty", type=float, default=None,
+                   help="Non-terminating stall penalty per second (use with --no_stall_terminate)")
+    p.add_argument("--swing_boost", action="store_true",
+                   help="Terrain-aware swing height in the gait generator (obstacle episodes only)")
+    p.add_argument("--swing_per_leg", action="store_true",
+                   help="With --swing_boost: per-leg lift with lift-then-reach swing (terrain.swing_per_leg)")
+    p.add_argument("--stumble_calf", action="store_true",
+                   help="Terrain reward: also penalize calf (shin) hits on vertical faces")
+    p.add_argument("--posture_reward", action="store_true",
+                   help="Terrain: roll penalty, stronger orientation and residual penalties off the obstacle zone")
+    p.add_argument("--posture_v2", action="store_true",
+                   help="With --posture_reward: hip-abduction, body-height, in-zone pitch and hind-clearance terms")
+    p.add_argument("--front_brace", type=float, default=None,
+                   help="With --swing_per_leg: front legs hold a braced stance (rad forward) while hinds clear")
+    p.add_argument("--rear_lift_scale", type=float, default=None,
+                   help="With --swing_per_leg: multiply the hind legs' per-leg lift (default 1.0)")
+    p.add_argument("--rear_knee_lift", type=float, default=None,
+                   help="With --swing_per_leg: in-phase hind thigh flexion per unit lift (default 0)")
+    p.add_argument("--hind_clearance", type=float, default=None,
+                   help="Override the in-zone hind-foot clearance reward weight (--posture_v2 sets 0.5)")
+    p.add_argument("--posture_roll", type=float, default=None,
+                   help="Override the roll penalty weight (default -10)")
+    p.add_argument("--hip_sym", type=float, default=None,
+                   help="Left/right hip-abduction symmetry penalty weight (e.g. -4; default off)")
+    p.add_argument("--skill_obs", action="store_true",
+                   help="Terrain: append the privileged obstacle-skill vector (walk/climb/jump, distance, size)")
+    p.add_argument("--no_stall_terminate", action="store_true",
+                   help="Terrain reward without the anti-stall termination (ablation)")
+    p.add_argument("--freeze_actor", action="store_true",
+                   help="Critic warm-up: train only the value function (actor and action std frozen)")
+    p.add_argument("--desired_kl", type=float, default=None, help="Override the adaptive-LR KL target (default 0.02)")
     p.add_argument("--legacy_collision", action="store_true",
                    help="Count calf end-cap ground contact as collision (pre-iteration-2 behaviour)")
     return p.parse_args()
@@ -162,6 +199,35 @@ def train(args: argparse.Namespace):
             raise SystemExit(f"terrain: {e}")
         if not args.height_scan:
             print("[train] WARNING: --terrain without --height_scan trains a blind policy")
+        env_cfg.terrain.shaping = bool(args.terrain_reward)
+        if args.cross_bonus is not None:
+            env_cfg.terrain.cross_bonus = args.cross_bonus
+        if args.stall is not None:
+            env_cfg.terrain.stall_window_s, env_cfg.terrain.stall_min_progress = args.stall
+        if args.stall_penalty is not None:
+            env_cfg.terrain.stall_penalty = args.stall_penalty
+        env_cfg.terrain.swing_boost = bool(args.swing_boost or args.swing_per_leg)
+        env_cfg.terrain.swing_per_leg = bool(args.swing_per_leg)
+        env_cfg.terrain.stumble_calf = bool(args.stumble_calf)
+        env_cfg.terrain.posture_reward = bool(args.posture_reward)
+        env_cfg.terrain.skill_obs = bool(args.skill_obs)
+        if args.posture_v2:
+            env_cfg.terrain.posture_reward = True
+            env_cfg.terrain.posture_hip = -2.0
+            env_cfg.terrain.posture_height = -100.0
+            env_cfg.terrain.posture_zone_pitch = -5.0
+            env_cfg.terrain.hind_clearance = 0.5
+        if args.front_brace is not None:
+            env_cfg.terrain.front_brace = float(args.front_brace)
+        for flag, field in (("rear_lift_scale", "rear_lift_scale"), ("rear_knee_lift", "rear_knee_lift"),
+                            ("hind_clearance", "hind_clearance"), ("posture_roll", "posture_roll"),
+                            ("hip_sym", "posture_hip_sym")):
+            if getattr(args, flag) is not None:
+                setattr(env_cfg.terrain, field, float(getattr(args, flag)))
+        if args.no_stall_terminate:
+            env_cfg.terrain.stall_terminate = False
+    elif args.terrain_reward:
+        raise SystemExit("--terrain_reward requires --terrain")
     if args.height_scan:
         env_cfg.height_scan.enabled = True
         env_cfg.height_scan.update_every = args.height_scan_update_every
@@ -203,6 +269,8 @@ def train(args: argparse.Namespace):
     train_cfg.ppo.max_iterations  = args.max_iter
     if args.entropy_coef is not None:
         train_cfg.ppo.entropy_coef = args.entropy_coef
+    if args.desired_kl is not None:
+        train_cfg.ppo.desired_kl = args.desired_kl
     if args.save_interval is not None:
         train_cfg.ppo.save_interval = args.save_interval
     if args.std_cap is not None:
@@ -242,6 +310,13 @@ def train(args: argparse.Namespace):
                              f"Use a larger value, or --init_from to start a new run from these weights.")
     if args.init_from:
         runner.init_weights_from(args.init_from)
+
+    if args.freeze_actor:
+        # Parameters without gradients are skipped by Adam (including weight decay), so the
+        # policy stays exactly the loaded one while the critic trains.
+        for prm in list(runner.actor_critic.actor.parameters()) + [runner.actor_critic.log_std]:
+            prm.requires_grad_(False)
+        print("  [OK] Actor and action std frozen (critic warm-up)")
 
     # ------------------------------------------------------------------
     # Train

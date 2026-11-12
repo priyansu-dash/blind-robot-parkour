@@ -23,7 +23,7 @@ Checkpoints:
 ## 1. Tests
 
 ```bash
-python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools test_terrain -v   # 78 tests
+python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools test_terrain test_terrain_reward test_terrain_contact -v   # 103 tests
 python test_audit_fixes.py                                                              # 8 audit checks
 ```
 
@@ -356,7 +356,9 @@ The Phase 4 policy was trained on flat ground only; the 5 cm ramp is low enough 
 
 ## 7. Phase 5: obstacle terrain (hurdle, step, gap) with a level curriculum
 
-Background, baselines and limits: [documentation/phase5_terrain.md](documentation/phase5_terrain.md). The terrain is opt-in (`--terrain`); everything above is unaffected.
+Background, baselines and limits: [documentation/phase5_terrain.md](documentation/phase5_terrain.md).
+
+**11 November results and the recommended next commands: [documentation/phase5_handoff.md](documentation/phase5_handoff.md).** Use `--terrain_reward --no_stall_terminate` (the stall termination collapses training). The terrain is opt-in (`--terrain`); everything above is unaffected.
 
 ### New options
 
@@ -394,17 +396,20 @@ PY
 }
 ```
 
-**Step 1: train three seeds in parallel** (3,000 updates each, about 25–35 minutes)
+**Step 1: train three seeds in parallel** (1,500 updates each with 64 envs, about 35 minutes)
 
 ```bash
 for s in 42 43 44; do
   python train.py --waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
-      --init_from $P --max_iter 3000 --seed $s $SPEC --save_interval 100 --torch_threads 2 \
+      --terrain_reward --no_stall_terminate --swing_boost --num_envs 64 --std_cap 1.0 0.5 1000 \
+      --init_from $P --max_iter 1500 --seed $s $SPEC --save_interval 100 --torch_threads 2 \
       --experiment ${NAME}_s$s &
 done; wait
 ```
 
 While it runs, `tail -f logs/${NAME}_s42/*/training_log.csv` or the console shows the level and crossing rate per type. Training-time crossing is noisy and understated (exploration noise is on); use the evaluation below to judge.
+
+**Result (11 November):** `logs/a1_terrain_swing64_cap_s42/20261111_213205/ckpt_000300.pt` passed Gate 4 on seeds 40000+ (pooled hurdle crossing 0.483 vs 0.308 for `parent_swing.pt` and 0.100 for the Phase 4 parent; Hurdle L0/L3/L6 = 0.88 / 0.28 / 0.30, Step L0 = 1.00, flat route suite = 0.93). Details: [documentation/phase5_handoff.md](documentation/phase5_handoff.md) §10.
 
 **Step 2: select on seeds 30000+** (every 200th checkpoint, 10 episodes per type and level)
 
@@ -438,3 +443,163 @@ python viz_height_scan.py --course gap --level 3 --checkpoint $C --record media/
 ```
 
 Paste the step 3 and step 4 tables back for the analysis.
+
+### 7.1 Contact-physics fix and per-leg swing (12 November)
+
+Two simulator bugs are fixed in `a1_parkour_mujoco/terrain.py`. **Every Phase 5 number before 12 November was measured with them present, so re-evaluate before you compare.**
+1. MuJoCo's static bounding-volume tree does not follow terrain boxes that are moved at run time, so contacts with a raised step or hurdle were dropped and feet sank into the obstacle. The terrain model now disables the midphase.
+2. Without a gap, the runway now extends 1 m under the landing box, so rear feet can no longer wedge in the 2 mm seam at x = 2.5 m.
+
+New opt-in flags (all off by default; old checkpoints replay unchanged apart from the physics fix):
+- `--swing_per_leg` (train, `eval_terrain.py`, `viz_height_scan.py --course`): each leg lifts based on the terrain ahead of its own foot. The calf folds first, then the thigh reaches forward, and the rear stance moves forward near an obstacle. Implies `--swing_boost`.
+- `--stumble_calf` (train): the stumble penalty also counts shin hits.
+
+**Watch the Gate 4 policy in the fixed sim** (window; add `--record out.mp4` for a video):
+```bash
+C=logs/a1_terrain_swing64_cap_s42/20261111_213205/ckpt_000300.pt
+python viz_height_scan.py --checkpoint $C --course step   --level 6 --swing_per_leg
+python viz_height_scan.py --checkpoint $C --course hurdle --level 6 --swing_per_leg
+python viz_height_scan.py --checkpoint $C --course gap    --level 6 --swing_per_leg
+```
+
+**Quick score table** (12 episodes per cell, about 3 minutes):
+```bash
+python eval_terrain.py --checkpoints $C --swing_per_leg --types hurdle step gap --levels 0 3 6 9 \
+    --episodes 12 --workers 16 --cmd_range 0.5 0.8 --out logs/terrain_validation/fixsim_perleg
+```
+Result on 12 Nov (seeds 30000+, crossing rate), without retraining:
+
+| | L0 | L3 | L6 | L9 |
+|---|---|---|---|---|
+| hurdle, old swing → per-leg | 0.83 → 0.83 | 0.17 → 0.42 | 0.17 → 0.33 | 0 → 0 |
+| step | 1.00 → 1.00 | 0.33 → 0.83 | 0.08 → 0.08 | 0 → 0 |
+| gap | 0.67 → 0.33 | 0.08 → 0.25 | 0 → 0 | 0 → 0 |
+
+L6–L9 need a retrain in the fixed simulator. Warm-start from the Gate 4 checkpoint (its curriculum starts from scratch at level 0):
+```bash
+C=logs/a1_terrain_swing64_cap_s42/20261111_213205/ckpt_000300.pt
+for s in 42 43; do
+  python train.py --waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+      --terrain_reward --no_stall_terminate --swing_per_leg --stumble_calf --num_envs 64 --std_cap 1.0 0.5 1000 \
+      --init_from $C --max_iter 1500 --seed $s --cmd_range 0.5 0.8 --save_interval 100 --torch_threads 2 \
+      --experiment a1_terrain_fix_perleg_s$s &
+done; wait
+python eval_terrain.py --runs "logs/a1_terrain_fix_perleg_s*" --swing_per_leg --every 100 --levels 0 3 6 9 \
+    --episodes 10 --workers 16 --cmd_range 0.5 0.8 --out logs/terrain_validation/fix_perleg_select
+```
+Then confirm the best checkpoint on seeds 40000+ with the Step 3 command above, adding `--swing_per_leg`. The baselines must also be re-run in the fixed simulator.
+
+### 7.2 Posture reward and obstacle-skill input (12 November, evening)
+
+Selection eval of the 7.1 retrain (`logs/terrain_validation/fix_perleg_select`): **the best checkpoints are early**: s42/300 and s43/100 both average 0.44 crossing over the obstacle cells. Late checkpoints get worse, and s42/1300 walks on flat ground with a steady -0.31 rad (18°) roll at 0.30 m/s against a 0.64 command. The curriculum level is therefore not a reliable sign of a good checkpoint. Warm-start from s42/300 and train for a shorter run.
+
+New opt-in flags:
+- `--posture_reward`: roll penalty `-10 x roll^2` per second everywhere. Outside the obstacle zone, the orientation penalty is multiplied by 5 and the residual action is penalized (`-0.1 x mean(a^2)` per second). These terms are added after the `>= 0` reward clip, so they always apply.
+- `--skill_obs`: 5 privileged teacher inputs appended after the height scan: `[walk, climb (hurdle/step), jump (gap)]` one-hot inside the obstacle zone, distance to the obstacle edge, and obstacle size. Warm starts widen 179 → 184 with zero columns.
+
+Train (4 runs in parallel, 800 updates, checkpoint every 50; gaps sampled twice as often):
+```bash
+B=logs/a1_terrain_fix_perleg_s42/20261112_183115/ckpt_000300.pt
+COMMON="--waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+  --terrain_reward --no_stall_terminate --swing_per_leg --stumble_calf --posture_reward --num_envs 64 \
+  --std_cap 1.0 0.5 600 --terrain_weights 0.2 0.25 0.25 0.3 --init_from $B --max_iter 800 \
+  --cmd_range 0.5 0.8 --save_interval 50 --torch_threads 2"
+for s in 42 43; do
+  python train.py $COMMON --seed $s --experiment a1_terrain_posture_s$s &
+  python train.py $COMMON --skill_obs --seed $s --experiment a1_terrain_posture_skill_s$s &
+done; wait
+```
+
+Select (seeds 30000+):
+```bash
+python eval_terrain.py --runs "logs/a1_terrain_posture*" --swing_per_leg --every 50 --levels 0 3 6 9 \
+    --episodes 10 --workers 20 --cmd_range 0.5 0.8 --out logs/terrain_validation/posture_select
+```
+
+### 7.3 Posture v2 and front-leg brace (12 November, night)
+
+Selection of the 7.2 run (`logs/terrain_validation/posture_select`): best `a1_terrain_posture_s42/.../ckpt_000400.pt` (0.46; step L6 0.7) and `a1_terrain_posture_skill_s42/.../ckpt_000150.pt` (0.46). Diagnosis and the new terms: `documentation/phase5_handoff.md` §15.
+
+New flags:
+- `--posture_v2` (implies `--posture_reward`): hip-abduction penalty `-2 x sum(hip_dev^2)` everywhere, body-height penalty `-100 x (h - 0.26)^2` outside the zone, in-zone pitch penalty `-5 x max(0, |pitch| - 0.25)^2`, and a hind-foot clearance reward `+0.5` in the zone.
+- `--front_brace 0.2` (with `--swing_per_leg`, hurdles only): while a hind leg lifts over the hurdle and both front feet are past it, the front legs hold a stance with the feet 0.2 rad forward instead of trotting.
+- `eval_terrain.py` and `viz_height_scan.py` accept `--front_brace X` as an override.
+
+Train (4 runs in parallel, about 20–25 min):
+```bash
+A=logs/a1_terrain_posture_s42/20261112_194726/ckpt_000400.pt
+K=logs/a1_terrain_posture_skill_s42/20261112_194726/ckpt_000150.pt
+COMMON="--waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+  --terrain_reward --no_stall_terminate --swing_per_leg --stumble_calf --posture_reward --posture_v2 \
+  --front_brace 0.2 --num_envs 64 --std_cap 1.0 0.5 600 --terrain_weights 0.2 0.3 0.25 0.25 \
+  --max_iter 800 --cmd_range 0.5 0.8 --save_interval 50 --torch_threads 2"
+for s in 42 43; do
+  python train.py $COMMON --init_from $A --seed $s --experiment a1_terrain_brace_s$s &
+  python train.py $COMMON --init_from $K --skill_obs --seed $s --experiment a1_terrain_brace_skill_s$s &
+done; wait
+```
+Select (seeds 30000+). Report crossing **and** success: on hurdles, a gap between the two means the robot fell after crossing.
+```bash
+python eval_terrain.py --runs "logs/a1_terrain_brace*" --swing_per_leg --every 50 --levels 0 3 5 6 9 \
+    --episodes 10 --workers 20 --cmd_range 0.5 0.8 --out logs/terrain_validation/brace_select
+```
+
+### 7.4 Specialist test: all obstacles vs hurdle + step only (12 November, night)
+
+Question: does training on gaps interfere with hurdles and steps? The two arms are identical apart from `--terrain_weights`, and both warm-start from the hurdle-best checkpoint `brace_skill_s43/550` (handoff §16).
+
+```bash
+H=logs/a1_terrain_brace_skill_s43/20261112_205159/ckpt_000550.pt
+COMMON="--waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+  --terrain_reward --no_stall_terminate --swing_per_leg --stumble_calf --posture_reward --posture_v2 \
+  --front_brace 0.2 --skill_obs --num_envs 64 --std_cap 1.0 0.5 600 --init_from $H \
+  --max_iter 800 --cmd_range 0.5 0.8 --save_interval 50 --torch_threads 2"
+for s in 42 43; do
+  python train.py $COMMON --terrain_weights 0.2 0.3 0.25 0.25 --seed $s --experiment a1_spec_all_s$s &
+  python train.py $COMMON --terrain_weights 0.2 0.4 0.4 0    --seed $s --experiment a1_spec_hs_s$s &
+done; wait
+```
+
+Evaluate both arms on the same cells. Gap is included for both, so the hurdle+step arm also shows how much gap skill it loses:
+```bash
+python eval_terrain.py --runs "logs/a1_spec_*" --swing_per_leg --every 50 --levels 0 3 5 6 9 \
+    --episodes 10 --workers 20 --cmd_range 0.5 0.8 --out logs/terrain_validation/spec_select
+```
+
+How to read it:
+- Compare hurdle and step crossing **and success** at L3–L6, using each arm's best 2–3 checkpoints from both seeds.
+- **Confound:** with gaps removed, the hurdle+step arm sees about 1.5× more hurdle and step episodes in the same 800 updates. If it wins, part of the gain may come from data rather than interference. To separate the two, also run the all-obstacles arm for 1200 updates (`--max_iter 1200`, same experiment names with a `_long` suffix) and compare at matched hurdle/step episode counts.
+- Confirm the winner on seeds 40000+ (40 episodes per cell) before concluding.
+
+### 7.5 Hind-leg lift, roll and hip symmetry; all-terrain retrain (12 November, late)
+
+The specialist test (§7.4, handoff §16.4) found no evidence that gaps hurt hurdles and steps, so this run trains on all obstacles.
+
+New flags (all off or unchanged by default):
+- `--rear_lift_scale X`: multiplies the hind legs' per-leg lift (1.0 = unchanged).
+- `--rear_knee_lift X`: in-phase hind thigh flexion. Tested and rejected (more hind-leg hits; handoff §17); keep at 0.
+- `--hind_clearance X`: overrides the hind-foot clearance reward weight (`--posture_v2` sets 0.5).
+- `--posture_roll X`: overrides the roll penalty (default -10).
+- `--hip_sym X`: left/right hip-abduction symmetry penalty. It penalizes a lean but not a mirrored splay.
+- `--desired_kl 0.005`: smaller PPO steps (the default target is 0.02), against the drift away from the warm start seen in every run so far.
+
+Train (3 seeds in parallel, about 20–25 min):
+```bash
+B=logs/a1_spec_hs_s42/20261112_214940/ckpt_000500.pt
+COMMON="--waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+  --terrain_reward --no_stall_terminate --swing_per_leg --stumble_calf --posture_reward --posture_v2 \
+  --front_brace 0.2 --skill_obs --rear_lift_scale 1.4 --hind_clearance 1.0 --posture_roll -20 --hip_sym -4 \
+  --desired_kl 0.005 --num_envs 64 --std_cap 1.0 0.5 600 --terrain_weights 0.2 0.3 0.25 0.25 \
+  --init_from $B --max_iter 800 --cmd_range 0.5 0.8 --save_interval 50 --torch_threads 2"
+for s in 42 43 44; do
+  python train.py $COMMON --terrain_initial_level 4 --seed $s --experiment a1_hind_L4_s$s &
+done; wait
+```
+`--terrain_initial_level 4` matters: levels restart at 0 in every run, and promotion is limited to one level per finished episode of each type (about one per 78 updates per environment), so without it about 470 of the 800 updates go to levels the warm start already passes.
+
+Select (seeds 30000+):
+```bash
+python eval_terrain.py --runs "logs/a1_hind_L4_s*" --swing_per_leg --every 50 --levels 0 3 5 6 9 \
+    --episodes 10 --workers 20 --cmd_range 0.5 0.8 --out logs/terrain_validation/hind_L4_select
+```
+Result: best `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` (handoff §18, [phase5_challenges.md](documentation/phase5_challenges.md)).

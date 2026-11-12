@@ -55,6 +55,12 @@ def evaluate_job(job):
     t.fixed_type = job["type"]
     t.fixed_level = job["level"]
     t.curriculum = False
+    if job.get("swing_per_leg"):
+        t.swing_boost = True
+        t.swing_per_leg = True
+    if job.get("front_brace") is not None:
+        t.front_brace = float(job["front_brace"])
+    t.stall_terminate = False   # training-only: score every policy to the full time limit
     cfg.waypoint.points = tuple(map(tuple, t.goals))      # flat control: same straight course
     env = A1FlatEnv(copy.deepcopy(cfg))
     policy = None
@@ -149,12 +155,17 @@ def main():
     ap.add_argument("--final_test", action="store_true")
     ap.add_argument("--cmd_range", type=float, nargs=2, default=[0.5, 0.8], metavar=("LO", "HI"))
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 4))
+    ap.add_argument("--swing_per_leg", action="store_true",
+                    help="override: evaluate with the per-leg lift-then-reach swing (implies swing_boost)")
+    ap.add_argument("--front_brace", type=float, default=None,
+                    help="override terrain.front_brace [rad] (with --swing_per_leg)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     if (args.seed_base >= FINAL_TEST_SEED_BASE) != args.final_test:
         raise SystemExit("Seeds >= 50000 are reserved: use them only together with --final_test")
     cmd_range = sorted(args.cmd_range)
-    suffix = f"@cmd{cmd_range[0]:g}-{cmd_range[1]:g}"
+    suffix = f"@cmd{cmd_range[0]:g}-{cmd_range[1]:g}" + ("+perleg" if args.swing_per_leg else "") + (
+        f"+brace{args.front_brace:g}" if args.front_brace is not None else "")
 
     ckpts = list(args.checkpoints)
     for pattern in args.runs:
@@ -171,7 +182,7 @@ def main():
             [(args.cpg_reference, True, "zero_residual_cpg")] if args.cpg_reference else []):
         for kind in args.types:
             for lvl in (args.levels if kind != "flat" else [0]):
-                jobs.append(dict(checkpoint=ck, label=label + suffix, type=kind, level=lvl, cpg=cpg,
+                jobs.append(dict(checkpoint=ck, label=label + suffix, type=kind, level=lvl, cpg=cpg, swing_per_leg=args.swing_per_leg, front_brace=args.front_brace,
                                  episodes=args.episodes, seed_base=args.seed_base, cmd_range=cmd_range))
     os.makedirs(args.out, exist_ok=True)
     print(f"{len(ckpts) + bool(args.cpg_reference)} policies x {len(jobs) // max(1, len(ckpts) + bool(args.cpg_reference))} "

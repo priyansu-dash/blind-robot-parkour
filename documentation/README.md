@@ -34,6 +34,8 @@ This folder contains detailed transition logs and research documentation for eac
 | [`transition_iter18.md`](transition_iter18.md) | Iteration 18 | System-wide audit fixes: PPO ratio, GAE boundary mask, continuous phase, noise scaling |
 | [`waypoint_iter1.md`](waypoint_iter1.md) | Phase 3 Iteration 1 | Waypoint navigation: Cheng et al. inner-product reward, 47-dim obs, 100% completion champion (`ckpt_003200.pt`) |
 | [`waypoint_iter2.md`](waypoint_iter2.md) | Phase 3 Iteration 2 | Calf-contact collision bug + non-shrinking action std diagnosed; warm-started random-route candidate 0.88 on fresh seeds (3200: 0.75); gate passed under reduced 0.5–0.8 m/s specification (0.97) |
+| [`phase5_challenges.md`](phase5_challenges.md) | Phase 5 | **Summary**: each Phase 5 problem, its cause, the fix and the result; final numbers; replication |
+| [`phase5_handoff.md`](phase5_handoff.md) | Phase 5 | Current state (§0), training results, simulator fix, gait/reward/observation options and rejected attempts (§12–14) |
 | [`phase5_terrain.md`](phase5_terrain.md) | Phase 5 | Obstacle terrain (hurdle, step, gap) with a 10-level curriculum ported from the `ppo` branch; baselines; validation plan |
 | [`phase4_height_scan.md`](phase4_height_scan.md) | Phase 4 | Opt-in yaw-aligned 12×11 ray height grid (132 dims), 15 unit tests, 0.18 ms/scan; default 46/47-dim contracts byte-identical; flat-ground scan policy matches the Phase 3 policy (0.99) |
 
@@ -64,7 +66,7 @@ Phase 3  →  Waypoint tracking & navigation: 47-dim obs, interactive dual-view 
 P3 it2   →  Route sampling + frozen validation suite; calf-contact collision bug + non-shrinking action std found;
             warm-started random-route candidate 0.88 on fresh seeds; gate passed under reduced 0.5–0.8 m/s spec (0.97)
 Phase 4  →  Opt-in yaw-aligned 12x11 ray height scan (132 dims), 15 tests, 0.18 ms/scan; flat-ground scan policy, no regression (0.99)
-Phase 5  →  Obstacle terrain + 10-level curriculum ported (hurdle, step, gap); baselines measured; training next
+Phase 5  →  Obstacle terrain + curriculum; Gate 4 passed 11 Nov (pre-fix simulation, to be re-confirmed); 12 Nov contact fix, per-leg swing, posture reward, skill input
 ```
 
 ---
@@ -106,7 +108,13 @@ git checkout <tag-name>
   * **Frozen iteration-2 policy:** `logs/a1_waypoint_v2_ws_random_rv1/20261107_202740/ckpt_001400.pt`. On confirmation seeds 40000+ under 0.4–0.8 m/s it scores 0.88 overall and at least 0.85 in every family, with no falls. On reserved seeds 50000+ under 0.5–0.8 m/s it scores 0.97.
   * **Open follow-ups** (commands in [run_guide.md](../run_guide.md) §3): the stopped seed 43/44 replications and the `--std_cap` σ ablation. Seeds 50000+ are spent, so a later candidate needs a new reserved range.
 * **Phase 4 (Terrain Height Scan):** sensor complete and tested. `train.py --height_scan` with automatic 47→179 widening is verified bit-identical to the parent policy. Flat-ground scan training done 9 Nov: `logs/a1_waypoint_scan_flat_s42/20261109_211615/ckpt_000700.pt` scores 0.99 on seeds 40000+ under 0.5–0.8 m/s, matching the parent (phase4_height_scan.md §7).
-* **Phase 5 (Obstacles):** in progress. The team's terrain curriculum (flat, hurdle, step, gap; levels 0–9) is ported and tested; flat-ground policies cross almost nothing from level 3 up. Terrain training from the scan `@700` checkpoint is next ([phase5_terrain.md](phase5_terrain.md); commands in [run_guide.md](../run_guide.md) §7). Reward changes for obstacles are the following step.
+* **Phase 5 (Obstacles):** in progress. Read [phase5_handoff.md](phase5_handoff.md) §0 first.
+  * 11 Nov: Gate 4 passed with 64 envs, the std cap, swing boost and the terrain reward (§10).
+  * 12 Nov: a simulator bug was found and fixed. Stale MuJoCo midphase volumes let feet sink into raised steps and hurdles, and a runway seam trapped hind feet. Every earlier Phase 5 result was measured with the bug, so Gate 4 must be re-confirmed.
+  * Added opt-in: per-leg lift-then-reach swing (`--swing_per_leg`), calf stumble (`--stumble_calf`), posture reward (`--posture_reward`) and a privileged obstacle-skill input (`--skill_obs`); see §12–14.
+  * The first fixed-simulation retrain is best at `logs/a1_terrain_fix_perleg_s42/20261112_183115/ckpt_000300.pt` (0.44 mean crossing); later checkpoints lean and slow down.
+  * Later on 12 Nov: posture run best at `a1_terrain_posture_s42/20261112_194726/ckpt_000400.pt` (0.46; step L6 0.7). Diagnosed forward pitch-over on the hurdle descent and hip-abduction splay/lean; added `--posture_v2` and a hurdle-only front-leg brace (`--front_brace`), see handoff §15.
+  * Brace run: best `a1_terrain_brace_skill_s43/20261112_205159/ckpt_000550.pt` (hurdle cross/success 0.66/0.58; steps to L6). Open: hind-leg clearance and left tilt on hurdles, gaps. Specialist test (all obstacles vs hurdle+step only): no gap interference found (handoff §16.4). Hind-lift scale, roll and hip-symmetry terms added (§17); all-terrain retrain in [run_guide.md](../run_guide.md) §7.5; best `a1_hind_L4_s44/.../ckpt_000650.pt` (hurdle L6 1.0, step L6 0.5; handoff §18).
 * **Known limitation:** the Phase 3 result holds for 0.5–0.8 m/s commands only. Why the minimum was raised, and what to change to restore 0.4–0.8 m/s, is in [waypoint_iter2.md](waypoint_iter2.md) §5.3.
 
 ---
@@ -121,6 +129,10 @@ Weights are not in Git (`logs/` and `a1_waypoint_v1/` are ignored). They are dis
 | `a1_waypoint_v1/20261026_085423/ckpt_003800.pt` | Iteration-1 wide-turn alternative |
 | `logs/a1_waypoint_v2_ws_random_rv1/20261107_202740/ckpt_001400.pt` | **Phase 3 policy** (passed the gate under 0.5–0.8 m/s) |
 | `logs/a1_waypoint_scan_flat_s42/20261109_211615/ckpt_000700.pt` | **Phase 4 policy** with the height scan (179 inputs); starting point for Phase 5 |
+| `logs/a1_terrain_swing64_cap_s42/20261111_213205/ckpt_000300.pt` | Phase 5 Gate 4 checkpoint (11 Nov; scored in the pre-fix simulation) |
+| `logs/a1_terrain_fix_perleg_s42/20261112_183115/ckpt_000300.pt` | First Phase 5 policy trained in the fixed simulation (179 inputs) |
+| `logs/a1_spec_hs_s42/20261112_214940/ckpt_000500.pt` | Warm start of the final run (184 inputs) |
+| `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` | **Current best Phase 5 policy** (184 inputs): hurdle L6 1.0, step L5/L6 0.9/0.5; see [phase5_challenges.md](phase5_challenges.md) |
 
 ## Working notes (easy to get wrong)
 

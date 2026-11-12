@@ -127,6 +127,11 @@ class A1FlatEnv:
         self._effective_freq = getattr(self.cfg.control, "cpg_freq", 3.0)
 
         self._episode_sums: Dict[str, float] = {}
+        # Phase 5 terrain reward state (only used with terrain.shaping).
+        self._shaping = bool(getattr(getattr(self.cfg, "terrain", None), "enabled", False)
+                             and getattr(self.cfg.terrain, "shaping", False))
+        self._progress_hist: List[float] = []
+        self._cross_paid = False
 
         # Phase 3 iteration 2: training-only route sampling. The sampled course is written
         # into this instance's cfg.waypoint.points at reset, so goal logic, the viewer and
@@ -200,7 +205,27 @@ class A1FlatEnv:
     @property
     def observation_space_dim(self) -> int:
         scan_dim = self._height_scanner.num_points if self._height_scanner is not None else 0
-        return self.cfg.obs.n_proprio + int(self.cfg.waypoint.enabled) + scan_dim
+        return (self.cfg.obs.n_proprio + int(self.cfg.waypoint.enabled) + scan_dim
+                + (5 if self._skill_obs_on() else 0))
+
+    def _skill_obs_on(self) -> bool:
+        return self._terrain is not None and bool(getattr(self.cfg.terrain, "skill_obs", False))
+
+    def _skill_vector(self) -> np.ndarray:
+        """Privileged obstacle-skill input (terrain.skill_obs): [walk, climb, jump] one-hot gated
+        to the obstacle zone, signed distance from the base to the obstacle edge / 1 m (clipped to
+        [-1, 1]), and the obstacle size / 0.4 m."""
+        t, tc = self._terrain, self.cfg.terrain
+        x = float(self.data.qpos[0])
+        dist = float(np.clip((tc.obstacle_x - x) / 1.0, -1.0, 1.0))
+        out = np.zeros(5)
+        if t.kind != "flat" and t.in_zone(x):
+            out[2 if t.kind == "gap" else 1] = 1.0
+            out[3] = dist
+            out[4] = max(t.hurdle_h, t.step_h, t.gap) / 0.4
+        else:
+            out[0] = 1.0
+        return out
 
     @property
     def action_space_dim(self) -> int:
@@ -267,6 +292,8 @@ class A1FlatEnv:
         self._resample_command()
         if self._height_scanner is not None:
             self._height_scanner.reset()
+        self._progress_hist = []
+        self._cross_paid = False
 
         return self._compute_obs()
 
@@ -297,6 +324,11 @@ class A1FlatEnv:
         self._step_count += 1
         if self._terrain is not None:
             self._terrain.track(float(self.data.qpos[0]))
+            if self._shaping:
+                self._progress_hist.append(float(self._terrain.max_x))
+                window = max(1, int(round(self.cfg.terrain.stall_window_s / self.policy_dt)))
+                if len(self._progress_hist) > window + 1:
+                    del self._progress_hist[0]
 
         # Advance continuous gait phase accumulator
         base_freq = getattr(self.cfg.control, "cpg_freq", 2.5)
@@ -320,15 +352,31 @@ class A1FlatEnv:
         # Penalize task failures, including heading failures, but not timeouts.
         done, term_info = self._check_termination()
         fall_penalty = 0.0
-        if done and (term_info.get("fell", False) or term_info.get("yaw_fail", False)):
+        if done and (term_info.get("fell", False) or term_info.get("yaw_fail", False)
+                     or term_info.get("stalled", False)):
             fall_penalty = -10.0
             rew_dict["termination"] = fall_penalty
+            if term_info.get("stalled", False):
+                rew_dict["stall"] = fall_penalty
 
         reward_clipped = bool(self.cfg.reward.only_positive_rewards and reward < 0.0)
         if self.cfg.reward.only_positive_rewards:
             reward = max(0.0, reward)
+        # Posture terms (terrain.posture_reward) bypass the clip so they always shape the gait.
+        reward += getattr(self, "_posture_unclipped", 0.0)
+        self._posture_unclipped = 0.0
 
         reward += fall_penalty
+        if self._shaping and term_info.get("stall_now", False) and self.cfg.terrain.stall_penalty > 0:
+            p = -float(self.cfg.terrain.stall_penalty) * self.policy_dt
+            reward += p
+            rew_dict["stall"] = p
+        # Terrain reward: one-off bonus when the base first passes the landing point.
+        if (self._shaping and not self._cross_paid and self._terrain.crossed
+                and not term_info["fell"]):
+            self._cross_paid = True
+            reward += float(self.cfg.terrain.cross_bonus)
+            rew_dict["cross_bonus"] = float(self.cfg.terrain.cross_bonus)
         success = False
         active_goal = int(getattr(self, "_waypoint_index", 0))
         cross_track = 0.0
@@ -479,6 +527,8 @@ class A1FlatEnv:
             # Phase 4 terrain heights, appended last; noise below touches only indices < 30.
             parts.append(self._height_scanner.observe(
                 self.data, self._get_base_pos(), self._get_roll_pitch_yaw()[2], self._episode_steps))
+        if self._skill_obs_on():
+            parts.append(self._skill_vector())     # appended last (after the scan)
         obs = np.concatenate(parts)
 
         if cfg.add_noise:
@@ -514,22 +564,48 @@ class A1FlatEnv:
         # Fix 2 (Iter 17): Raise stride_scale cap from 1.6 -> 2.5 for higher-speed gaits
         stride_scale = float(np.clip(self._cmd_vel_x / 0.5, 0.6, 2.5))
 
-        def leg_targets(phi: float, front: bool, steer_side: float):
+        per_leg = self._swing_lifts_per_leg()
+        lift = self._swing_lift() if per_leg is None else 0.0
+
+        def leg_targets(phi: float, front: bool, steer_side: float, leg_lift=None):
             s = math.sin(phi)
             base_thigh = 0.76 if front else 0.96
             base_calf  = -1.50
+            if leg_lift is None:
+                if s > 0:
+                    thigh_tgt = base_thigh - (0.50 * stride_scale + steer_side + lift) * s
+                    calf_tgt  = base_calf  - (0.45 * stride_scale + lift) * s
+                else:
+                    thigh_tgt = base_thigh - 0.30 * stride_scale * s
+                    calf_tgt  = base_calf
+                return thigh_tgt, calf_tgt
+            # Per-leg obstacle swing: the calf folds early (lift first), the extra thigh
+            # protraction peaks late in swing (reach over the edge). Both extras are zero at
+            # lift-off and touchdown, so the targets stay continuous across the phase switch.
+            knee = 0.0
+            if not front and leg_lift > 0:
+                base_thigh -= float(self.cfg.terrain.rear_thigh_shift)
+                knee = float(getattr(self.cfg.terrain, "rear_knee_lift", 0.0)) * leg_lift
             if s > 0:
-                thigh_tgt = base_thigh - (0.50 * stride_scale + steer_side) * s
-                calf_tgt  = base_calf  - 0.45 * stride_scale * s
+                p = (phi % (2.0 * math.pi)) / math.pi            # 0 .. 1 through swing
+                early, late = s * (1.0 - p) * 2.0, s * p * 2.0
+                thigh_tgt = base_thigh - (0.50 * stride_scale + steer_side) * s - leg_lift * late - knee * s
+                calf_tgt  = base_calf  - 0.45 * stride_scale * s - 1.3 * leg_lift * early
             else:
                 thigh_tgt = base_thigh - 0.30 * stride_scale * s
                 calf_tgt  = base_calf
             return thigh_tgt, calf_tgt
 
-        thigh_FL, calf_FL = leg_targets(phi_A, front=True,  steer_side=-steer)
-        thigh_FR, calf_FR = leg_targets(phi_B, front=True,  steer_side=steer)
-        thigh_RL, calf_RL = leg_targets(phi_B, front=False, steer_side=-steer)
-        thigh_RR, calf_RR = leg_targets(phi_A, front=False, steer_side=steer)
+        lf = per_leg if per_leg is not None else (None, None, None, None)
+        thigh_FL, calf_FL = leg_targets(phi_A, front=True,  steer_side=-steer, leg_lift=lf[0])
+        thigh_FR, calf_FR = leg_targets(phi_B, front=True,  steer_side=steer,  leg_lift=lf[1])
+        thigh_RL, calf_RL = leg_targets(phi_B, front=False, steer_side=-steer, leg_lift=lf[2])
+        thigh_RR, calf_RR = leg_targets(phi_A, front=False, steer_side=steer,  leg_lift=lf[3])
+        if per_leg is not None and self._front_brace_active(per_leg):
+            # Fore limbs as a stable base while the hind legs clear the obstacle (no front swing).
+            brace = float(self.cfg.terrain.front_brace)
+            thigh_FL = thigh_FR = 0.76 - brace
+            calf_FL = calf_FR = -1.50
 
         q_targets = self._default_dof_pos.copy()
         # Stable trapezoidal base: hips strictly maintain default angles (+/- 0.1 rad)
@@ -539,6 +615,58 @@ class A1FlatEnv:
         q_targets[10] = calf_RL; q_targets[11] = calf_RR
 
         return (q_targets - self._default_dof_pos) / self.cfg.control.action_scale
+
+    def _front_brace_active(self, lifts) -> bool:
+        """terrain.front_brace: hurdle episode, a hind leg is lifting, and both front feet are past
+        the hurdle. Hurdles only: on steps the brace lowered crossing in testing (handoff §15)."""
+        tc, t = self.cfg.terrain, self._terrain
+        if float(getattr(tc, "front_brace", 0.0)) <= 0.0 or t.kind != "hurdle":
+            return False
+        if lifts[2] <= 0.0 and lifts[3] <= 0.0:
+            return False
+        far = float(tc.obstacle_x) + tc.hurdle_length / 2 + 0.02
+        return all(float(self.data.geom_xpos[g][0]) > far for g in self._ordered_foot_geom_ids[:2])
+
+    def _swing_lifts_per_leg(self):
+        """Per-leg extra swing flexion [rad] (FL, FR, RL, RR) from the terrain profile ahead of
+        each foot (terrain.swing_per_leg), or None when the per-leg mode is off."""
+        t = self._terrain
+        tc = getattr(self.cfg, "terrain", None)
+        if (t is None or not getattr(tc, "swing_boost", False)
+                or not getattr(tc, "swing_per_leg", False)):
+            return None
+        if t.kind == "flat":
+            return (0.0, 0.0, 0.0, 0.0)
+        out = []
+        for fid in self._ordered_foot_geom_ids:
+            fx = float(self.data.geom_xpos[fid][0])
+            here = t.surface_height(fx)
+            ahead = [t.surface_height(fx + d, fill_gap=False)
+                     for d in np.linspace(0.0, tc.swing_leg_window, 8)]
+            rise = max(ahead) - here
+            gap_ahead = min(ahead) < here - 0.05
+            if rise > 0.01:
+                h = rise
+            elif gap_ahead:
+                h = 0.1
+            else:
+                out.append(0.0)
+                continue
+            out.append(float(tc.swing_min + tc.swing_gain * min(1.0, h / 0.2)))
+        rs = float(getattr(tc, "rear_lift_scale", 1.0))
+        return (out[0], out[1], out[2] * rs, out[3] * rs)
+
+    def _swing_lift(self) -> float:
+        """Extra swing flexion [rad] for an obstacle ahead (terrain.swing_boost), else 0."""
+        t = self._terrain
+        if t is None or not getattr(self.cfg.terrain, "swing_boost", False) or t.kind == "flat":
+            return 0.0
+        tc = self.cfg.terrain
+        x = float(self.data.qpos[0])
+        if not (x - 0.45 <= tc.obstacle_x + t.gap + 0.1 and tc.obstacle_x - x <= tc.swing_lookahead):
+            return 0.0
+        h = max(t.hurdle_h, t.step_h, 0.1 if t.gap > 0 else 0.0)
+        return float(tc.swing_min + tc.swing_gain * min(1.0, h / 0.2))
 
     def _compute_torques(self, action: np.ndarray) -> np.ndarray:
         cfg = self.cfg.control
@@ -581,6 +709,7 @@ class A1FlatEnv:
             "torques",
             "collision",
             "dof_error",
+            "feet_stumble",
         ]
 
     def _compute_reward(self, action: np.ndarray) -> Tuple[float, dict]:
@@ -661,26 +790,99 @@ class A1FlatEnv:
         r_collision = self._count_penalised_contacts()
         r_dof_err = float(np.sum((dof_pos - self._default_dof_pos) ** 2))
 
+        # Phase 5 terrain reward: relaxed posture penalties in the obstacle zone, and feet_stumble.
+        orient_scale, lin_z_scale, r_stumble = 1.0, 1.0, 0.0
+        if self._shaping and self._terrain.kind != "flat":
+            tc = self.cfg.terrain
+            if self._terrain.in_zone(float(base_pos[0])):
+                orient_scale, lin_z_scale = tc.zone_orientation_scale, tc.zone_lin_vel_z_scale
+            r_stumble = self._foot_stumble()
+
+        posture = {}
+        tc = getattr(self.cfg, "terrain", None)
+        if self._terrain is not None and getattr(tc, "posture_reward", False):
+            in_zone = self._terrain.in_zone(float(base_pos[0]))
+            roll = self._get_roll_pitch_yaw()[0]
+            posture["posture_roll"] = float(tc.posture_roll) * roll * roll * dt
+            if not in_zone:
+                orient_scale *= float(tc.posture_orientation_scale)
+                posture["posture_residual"] = (float(tc.posture_residual)
+                                               * float(np.mean(np.square(action))) * dt)
+            # Posture v2 (weights 0 unless --posture_v2).
+            if tc.posture_hip:
+                hip_dev = dof_pos[:4] - self._default_dof_pos[:4]
+                posture["posture_hip"] = float(tc.posture_hip) * float(np.sum(hip_dev ** 2)) * dt
+            if getattr(tc, "posture_hip_sym", 0.0):
+                hd = dof_pos[:4] - self._default_dof_pos[:4]          # FL, FR, RL, RR
+                asym = (hd[0] + hd[1]) ** 2 + (hd[2] + hd[3]) ** 2
+                posture["posture_hip_sym"] = float(tc.posture_hip_sym) * float(asym) * dt
+            if tc.posture_height and not in_zone:
+                h_err = self._height_above_ground(base_pos) - target_height
+                posture["posture_height"] = float(tc.posture_height) * float(h_err ** 2) * dt
+            if in_zone and (tc.posture_zone_pitch or tc.hind_clearance):
+                pitch = self._get_roll_pitch_yaw()[1]
+                excess = max(0.0, abs(pitch) - float(tc.zone_pitch_free))
+                posture["posture_zone_pitch"] = float(tc.posture_zone_pitch) * excess ** 2 * dt
+                clear = []
+                for fi in (2, 3):
+                    if not contacts[fi]:
+                        fpos = self.data.geom_xpos[self._ordered_foot_geom_ids[fi]]
+                        gap = fpos[2] - 0.022 - self._terrain.surface_height(float(fpos[0]))
+                        clear.append(min(max(gap, 0.0), 0.12) / 0.12)
+                posture["hind_clearance"] = (float(tc.hind_clearance)
+                                             * (float(np.mean(clear)) if clear else 0.0) * dt)
+
         rew_dict = {
             "tracking_goal_vel": r_tracking * rc.tracking_goal_vel * dt,
             "tracking_yaw":      r_yaw_tracking * getattr(rc, "tracking_yaw", 0.5) * dt,
             "feet_air_time":     r_air_time * getattr(rc, "feet_air_time", 1.5) * dt,
             "alive":             r_alive * getattr(rc, "alive", 0.5) * dt,
             "base_height":       r_height * abs(getattr(rc, "base_height", 10.0)) * dt,
-            "lin_vel_z":         r_lin_z * rc.lin_vel_z * dt,
+            "lin_vel_z":         r_lin_z * rc.lin_vel_z * lin_z_scale * dt,
             "lin_vel_y":         r_lin_y * getattr(rc, "lin_vel_y", -0.5) * dt,
             "ang_vel_xy":        r_ang_xy * rc.ang_vel_xy * dt,
             "ang_vel_z":         r_ang_z * getattr(rc, "ang_vel_z", -0.05) * dt,
-            "orientation":       r_orient * rc.orientation * dt,
+            "orientation":       r_orient * rc.orientation * orient_scale * dt,
             "dof_acc":           r_dof_acc * rc.dof_acc * dt,
             "action_rate":       r_act_rate * rc.action_rate * dt,
             "action_magnitude":  r_action_mag * getattr(rc, "action_magnitude", -0.01) * dt,
             "torques":           r_torques * rc.torques * dt,
             "collision":         r_collision * rc.collision * dt,
             "dof_error":         r_dof_err * rc.dof_error * dt,
+            "feet_stumble":      r_stumble * float(getattr(self.cfg.terrain, "feet_stumble", 0.0)) * dt,
         }
         total = sum(rew_dict.values())
+        if posture:
+            if getattr(tc, "posture_unclipped", True):
+                self._posture_unclipped = sum(posture.values())   # added after the >= 0 clip
+            else:
+                total += sum(posture.values())
+            rew_dict.update(posture)
         return total, rew_dict
+
+    def _foot_stumble(self) -> float:
+        """1.0 if any foot pushes on terrain with horizontal force > stumble_ratio x vertical force
+        (the foot is hitting a vertical face: hurdle side, step riser, gap edge), else 0.0."""
+        ratio = float(self.cfg.terrain.stumble_ratio)
+        force = np.zeros(6)
+        geoms = list(self._ordered_foot_geom_ids)
+        if getattr(self.cfg.terrain, "stumble_calf", False):
+            geoms += list(self._calf_to_foot_geom.keys())
+        for fid in geoms:
+            total = np.zeros(3)
+            for ci in range(self.data.ncon):
+                con = self.data.contact[ci]
+                if fid not in (con.geom1, con.geom2):
+                    continue
+                other = con.geom2 if con.geom1 == fid else con.geom1
+                if not self._terrain.is_terrain_geom(other):
+                    continue
+                mujoco.mj_contactForce(self.model, self.data, ci, force)
+                # Contact frame rows are the normal and two tangents, in world coordinates.
+                total += con.frame.reshape(3, 3).T @ force[:3]
+            if np.linalg.norm(total[:2]) > ratio * abs(total[2]):
+                return 1.0
+        return 0.0
 
     def _count_penalised_contacts(self) -> float:
         count = 0
@@ -725,9 +927,25 @@ class A1FlatEnv:
 
         fell = bool(roll_fail or pitch_fail or height_fail)
         timeout = bool(self._episode_steps >= self.max_steps)
-        done = bool(fell or timeout or yaw_fail)
+        # Phase 5 anti-stall: no forward progress before the landing point ends the episode.
+        stalled = False
+        if self._shaping and self._terrain.kind != "flat" and self.cfg.terrain.stall_terminate:
+            window = max(1, int(round(self.cfg.terrain.stall_window_s / self.policy_dt)))
+            hist = self._progress_hist
+            stalled = bool(len(hist) > window and not self._terrain.crossed
+                           and hist[-1] - hist[-1 - window] < self.cfg.terrain.stall_min_progress)
+            stalled = stalled and not (fell or yaw_fail)
+        stall_now = False
+        if self._shaping and self._terrain.kind != "flat" and not self.cfg.terrain.stall_terminate:
+            window = max(1, int(round(self.cfg.terrain.stall_window_s / self.policy_dt)))
+            hist = self._progress_hist
+            stall_now = bool(len(hist) > window and not self._terrain.crossed
+                             and hist[-1] - hist[-1 - window] < self.cfg.terrain.stall_min_progress)
+        done = bool(fell or timeout or yaw_fail or stalled)
         info = {
-            "timeout": bool(timeout and not (fell or yaw_fail)),
+            "stalled": stalled,
+            "stall_now": stall_now,
+            "timeout": bool(timeout and not (fell or yaw_fail or stalled)),
             "time_limit": bool(timeout),
             "fell": fell,
             "yaw_fail": bool(yaw_fail),

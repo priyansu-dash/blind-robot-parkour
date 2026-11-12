@@ -186,7 +186,7 @@ class VecA1FlatEnv:
 
     def reward_term_names(self) -> List[str]:
         """Fixed reward-term list (ordinary terms + event terms) for constant CSV columns."""
-        return A1FlatEnv._reward_names(None) + ["termination", "waypoint_bonus", "course_bonus"]
+        return A1FlatEnv._reward_names(None) + ["termination", "waypoint_bonus", "course_bonus", "cross_bonus", "stall"]
 
     def set_route_level(self, level: float):
         """Update the route-curriculum level; each environment applies it at its next reset."""

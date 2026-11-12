@@ -61,3 +61,66 @@ How the flat-ground policies fail: on hurdles they **time out stuck at the obsta
 - Terrain levels live in the environment workers and are not saved in checkpoints. `--resume` restarts every type at `--terrain_initial_level`.
 - Courses are straight along +x and obstacles span the full width, so obstacle episodes do not exercise steering; flat episodes keep the random routes for that.
 - The reward is unchanged apart from §3. The flat-ground reward pays for survival (alive 3.0 per second) and caps progress at the commanded speed (waypoint_iter2.md §5.3), which matches the "stop before the obstacle" failure the `ppo` branch reported. Expect timeouts at obstacles to be the main failure; this is the starting point for the reward session.
+
+## 7. Terrain reward t1 (11 November 2026)
+
+**What changed, in one line:** an opt-in reward and termination layer for obstacle episodes (`train.py --terrain_reward`, `TerrainConfig.shaping`). The network, the observation (179 inputs), PPO and the curriculum are unchanged.
+
+### 7.1 Why the flat-ground reward cannot learn obstacles
+
+The baseline in §4 shows the failure: policies **stop in front of hurdles and steps and time out**. The reward explains it. Per policy step (dt = 0.02 s), the v1 reward pays
+
+| Behaviour | alive | yaw | progress (`tracking_goal_vel`) | per step |
+|---|---|---|---|---|
+| standing still facing the goal | 3.0 × dt | 0.5 × dt | 0 | **0.070** |
+| walking at 0.65 m/s | 3.0 × dt | 0.5 × dt | 1.5 × 0.65 × dt | 0.090 |
+
+`only_positive_rewards` clips every step at 0, so posture and collision penalties can never make standing worse than zero. With γ = 0.99, the discounted value of standing in front of an obstacle forever is 0.070 / (1 − γ) = **+7.0**. A failed attempt (fall) is worth **−10**. So for a policy that does not yet know how to cross, stopping is the optimal choice, and exploration near the obstacle is punished. The `ppo` branch reported the same "stop before the obstacle" optimum.
+
+### 7.2 The four changes
+
+All four act **only in obstacle episodes** (`hurdle`, `step`, `gap`). Flat episodes, and every run without `--terrain_reward`, are bit-identical to before (tested).
+
+| # | Change | Definition | Default | Reason |
+|---|---|---|---|---|
+| 1 | **Anti-stall termination** | Before the landing point (x < 3.2 m), the episode ends as a failure, with the same −10 as a fall, when the furthest x reached has advanced less than `stall_min_progress` = 0.15 m over the last `stall_window_s` = 1.5 s. | on | Removes the +7.0 "stand forever" option. Standing now ends in 1.5 s with −10 (discounted value ≈ **−1.0**), so trying to cross is never worse than stalling. |
+| 2 | **Crossing bonus** | +`cross_bonus` = 5.0, once per episode, when the base first passes the landing point (3.2 m). Added after the positive-reward clip, like the waypoint bonuses. | 5.0 | A direct signal for the event we measure. 1 s ahead it is worth 5 × 0.99⁵⁰ ≈ 3.0, about 35 steps of walking reward. |
+| 3 | **Relaxed posture in the obstacle zone** | For 1.9 m ≤ x ≤ 3.2 m (`zone_before` = 0.6 m before the obstacle to the landing point), the orientation penalty is multiplied by 0 and the vertical-velocity penalty by 0.5. | 0.0 / 0.5 | Climbing and clearing need pitch and vertical speed. Extreme Parkour sets the orientation penalty to zero on parkour terrain. |
+| 4 | **`feet_stumble`** | −1.0 per second while any foot pushes on terrain with horizontal force > 4 × vertical force (the foot is hitting a vertical face). Uses `mj_contactForce`, summed over each foot's terrain contacts. | −1.0 | Extreme Parkour's term. It teaches the policy to lift its feet over hurdle and step faces instead of kicking them. |
+
+Evaluation (`eval_terrain.py`) turns the stall termination **off**, so every policy, including the parent and the zero-residual gait, is scored to the full 20 s time limit with the same rules. The other three terms only change rewards, not dynamics, so they do not affect deterministic evaluation.
+
+Outcomes now include `stall`. Training logs have new columns: `nav_stall_rate`, `rew_feet_stumble`, `rew_cross_bonus` and `rew_stall`.
+
+### 7.3 What was considered and not changed
+
+- **Architecture.** Not changed. The 132 scan inputs already reach both actor and critic through the widened first layer (zero-initialized, so training starts exactly at the parent's behaviour). The residual action range (clip 4.8 × 0.25 rad = 1.2 rad per joint) is enough to lift feet over 20 cm. The baseline failure is explained by the reward (§7.1), not by capacity, and the A/B below changes only the reward. Revisit if a trained policy plateaus with the reward fixed.
+- **Alive weight.** Not lowered. Lowering it destabilized flat navigation in Phase 3 (the v2 reward, `waypoint_iter2.md`). The stall rule removes the problem only where it occurs.
+- **Collision termination.** Body contact with an obstacle already does not end the episode (only height, roll and pitch do). The collision penalty stays as it is.
+- **Not ported yet** (candidates for Phase 6): `feet_edge`, yaw reward gated by progress, the four-value trot clock, foot-contact observations.
+
+### 7.4 Known limits of the stall rule
+
+- It uses the furthest x reached, so backing up to retry does not count as progress. A retry must re-advance within 1.5 s.
+- 0.15 m in 1.5 s is a mean of 0.1 m/s. The slowest command (0.5 m/s) covers 0.75 m in that time, a 5× margin for ordinary walking.
+
+### 7.5 Tests
+
+`test_terrain_reward.py` (8 tests):
+- Shaping off is identical to the unshaped environment, even with changed shaping parameters.
+- Flat episodes are unaffected.
+- A gait stuck at a 20 cm hurdle ends as `stall` with −10, and runs on when the rule is disabled.
+- Steady walking never stalls, and nothing stalls after crossing.
+- The crossing bonus is paid exactly once.
+- Orientation is zeroed only inside the zone.
+- `feet_stumble` fires against a hurdle face and never on flat ground.
+
+The earlier 78 tests and `test_audit_fixes.py` still pass.
+
+### 7.6 Results
+
+Initial 16-environment runs degraded the parent policy because of high update noise and the anti-stall termination collapsing training. Combining `--num_envs 64`, `--std_cap 1.0 0.5 1000`, `--swing_boost`, and `--terrain_reward --no_stall_terminate` (`a1_terrain_swing64_cap_s42/ckpt_000300.pt`) **passes Phase 5 Gate 4 per cell (Hurdle L0, L3, L6; Step L0) and pooled (0.483 vs 0.308 for `parent_swing.pt` and 0.100 for the Phase 4 parent)** on confirmation seeds `40000+`, while retaining **0.93** on the Phase 3 flat route suite. Full results, diagnosis and commands: [phase5_handoff.md](phase5_handoff.md).
+
+## 8. Note added 12 November: simulator fix
+
+The results in this document were measured before a contact bug was fixed. MuJoCo's static midphase volumes did not follow the moved terrain boxes, so feet sank into raised steps and hurdles, and a 2 mm runway/landing seam trapped hind feet. `ObstacleTerrain` now disables the midphase and slides the runway under the landing box when there is no gap. Baselines here should be re-run before they are compared with later results. Details: [phase5_handoff.md](phase5_handoff.md) §12 and §14.1.

@@ -293,6 +293,78 @@ class TerrainConfig:
     fixed_type: str = ""              # evaluation: always this type ("" = sample by weight)
     fixed_level: int = -1             # evaluation: always this level (>= 0 disables the curriculum)
 
+    # Terrain reward (Phase 5, "t1"). Off by default, so terrain runs without it and every earlier
+    # configuration replay unchanged. All terms act only in obstacle episodes (not "flat").
+    # See documentation/phase5_terrain.md section 7 for the derivation of each value.
+    shaping: bool = False
+    # One-off event reward when the base first passes the landing point (obstacle_x +
+    # promote_margin). Added after the only_positive_rewards clip, like the waypoint bonuses.
+    cross_bonus: float = 5.0
+    # Obstacle zone: x in [obstacle_x - zone_before, obstacle_x + promote_margin]. Inside it the
+    # orientation penalty and the vertical-velocity penalty are multiplied by these factors
+    # (Extreme Parkour sets the orientation penalty to zero on parkour terrain).
+    zone_before: float = 0.6
+    zone_orientation_scale: float = 0.0
+    zone_lin_vel_z_scale: float = 0.5
+    # Foot hitting a vertical face: per second, while any foot's horizontal contact force exceeds
+    # stumble_ratio times its vertical force (Extreme Parkour feet_stumble, weight -1).
+    feet_stumble: float = -1.0
+    stumble_ratio: float = 4.0
+    # Anti-stall: before the landing point, end the episode as a failure (same -10 penalty as a
+    # fall) when the furthest x reached has advanced less than stall_min_progress metres over the
+    # last stall_window_s seconds. Evaluation turns this off so all policies are scored alike.
+    stall_terminate: bool = True
+    stall_window_s: float = 1.5
+    stall_min_progress: float = 0.15
+    # Non-terminating alternative: per-second penalty while stalled (applied after the clip).
+    stall_penalty: float = 0.0
+    # Terrain-aware swing height in the gait generator: when an obstacle of height h lies within
+    # swing_lookahead metres ahead of the base, the swing phase adds swing_gain * clip(h/0.2, 0, 1)
+    # rad of extra thigh and calf flexion (plus swing_min for any obstacle). Off by default.
+    swing_boost: bool = False
+    swing_lookahead: float = 0.7
+    swing_gain: float = 0.6
+    swing_min: float = 0.25
+    # Per-leg variant of swing_boost (requires swing_boost): each leg gets its own lift from the
+    # terrain profile ahead of that foot, and the extra thigh protraction is phase-delayed
+    # (lift the foot first, then reach forward) so the shin does not swing into the riser.
+    # Rear legs also shift their stance forward near an obstacle. Off by default.
+    swing_per_leg: bool = False
+    swing_leg_window: float = 0.35     # metres ahead of each foot that are scanned
+    rear_thigh_shift: float = 0.15     # rad: rear base_thigh 0.96 -> 0.81 while lifting
+    # Count calf (shin) hits on vertical terrain faces in the stumble penalty, not only feet.
+    stumble_calf: bool = False
+    # Privileged obstacle-skill observation (teacher only), appended after the height scan:
+    # [walk, climb (hurdle/step), jump (gap)] one-hot, gated to the obstacle zone, plus the
+    # signed distance to the obstacle edge / 1 m and the obstacle size / 0.4 m (5 values).
+    skill_obs: bool = False
+    # Posture reward (gait quality away from obstacles). Outside the obstacle zone (and on flat
+    # episodes) the residual action and the joint deviation from the gait generator target are
+    # penalized and the orientation penalty is scaled up; inside the zone they are relaxed.
+    posture_reward: bool = False
+    posture_orientation_scale: float = 5.0      # x reward.orientation outside the zone
+    posture_residual: float = -0.1              # per second, x mean(action^2) outside the zone
+    posture_roll: float = -10.0                 # per second, x roll^2 [rad^2] everywhere
+    posture_unclipped: bool = True              # posture terms are added after the >= 0 clip
+    # Posture v2 terms (all 0 = off; set together by train.py --posture_v2). Per second.
+    posture_hip: float = 0.0            # x sum(hip abduction deviation^2), everywhere (splay, lean)
+    posture_height: float = 0.0         # x (base height above surface - target)^2, outside the zone
+    posture_zone_pitch: float = 0.0     # x max(0, |pitch| - zone_pitch_free)^2, inside the zone
+    zone_pitch_free: float = 0.25       # rad of pitch allowed for free while crossing
+    hind_clearance: float = 0.0         # x mean over airborne hind feet of clip(clearance, 0, 0.12)/0.12, in the zone
+    # Front-leg brace in the gait generator (requires swing_per_leg; hurdles only): while a hind
+    # leg is lifting over the hurdle and both front feet are past it, the front legs stop swinging and hold a
+    # stance with the feet front_brace rad forward, as a stable base against pitching over.
+    front_brace: float = 0.0            # rad (0 = off)
+    # Hind-leg lift (requires swing_per_leg). rear_lift_scale multiplies the hind legs' per-leg lift
+    # (late thigh reach and early calf fold). The calf fold already reaches the joint limit at high
+    # levels, so rear_knee_lift adds in-phase thigh flexion, k * lift * sin(phase), to raise the knee.
+    rear_lift_scale: float = 1.0
+    rear_knee_lift: float = 0.0
+    # Left/right hip-abduction symmetry (per second): x sum over the front and hind pairs of
+    # ((q_L - d_L) + (q_R - d_R))^2. Mirrored splay is free (posture_hip handles it); a lean is not.
+    posture_hip_sym: float = 0.0
+
 
 @dataclass
 class A1EnvConfig:

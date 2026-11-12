@@ -19,10 +19,13 @@ Geometry. The A1 XML's floor plane is lowered to the pit depth and three boxes a
     hurdle   x in obstacle_x +- hurdle_length / 2, top at z = hurdle height (below the pit floor
              when unused)
 
-All terrain changes move boxes (geom_pos) and never resize them, so MuJoCo's precomputed bounding
-volumes stay valid. Terrain geoms belong to the world body, so they never collide with each other.
-On ``flat`` the runway and landing overlap by 2 mm and the surface is the same plane z = 0 as the
-original floor.
+All terrain changes move boxes (geom_pos) and never resize them. Moving world-body geoms at run
+time does NOT update MuJoCo's static bounding-volume hierarchy (model.bvh_aabb, built at compile
+time with every box top at or below z = 0), so the midphase would cull contacts with a raised step
+or hurdle and feet would sink into it. ObstacleTerrain therefore disables the midphase
+(mjDSBL_MIDPHASE); with three boxes the cost is negligible. Terrain geoms belong to the world body,
+so they never collide with each other. Without a gap the runway is shifted RUNWAY_UNDERLAP metres
+under the landing box, so there is no vertical seam at the obstacle edge for a foot to wedge in.
 """
 import re
 from typing import Optional
@@ -36,6 +39,7 @@ LANDING_END_X = 20.0
 HALF_WIDTH = 8.0                 # terrain spans y in [-8, 8] m
 HURDLE_HALF_Z = 0.15             # hurdle box is 0.30 m tall; only its top shows above the runway
 SEAM_OVERLAP = 0.002             # runway/landing overlap when there is no gap
+RUNWAY_UNDERLAP = 1.0            # runway shift under the landing box when there is no gap [m]
 HURDLE_COLOR = "0.80 0.45 0.20 1"
 
 
@@ -107,6 +111,12 @@ class ObstacleTerrain:
             if gid < 0:
                 raise RuntimeError(f"terrain geom {name} missing; build the model with terrain_xml()")
             ids[name] = gid
+        floor = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
+        self._terrain_geoms = set(ids.values()) | ({floor} if floor >= 0 else set())
+        # Static BVH goes stale when the boxes move (module docstring): use the broadphase only.
+        model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_MIDPHASE)
+        self._runway = ids["terrain_runway"]
+        self._runway_pos0 = model.geom_pos[self._runway].copy()
         self._landing = ids["terrain_landing"]
         self._hurdle = ids["terrain_hurdle"]
         self._landing_half_x = float(model.geom_size[self._landing][0])
@@ -168,6 +178,14 @@ class ObstacleTerrain:
         if base_x > self.max_x:
             self.max_x = float(base_x)
 
+    def in_zone(self, base_x: float) -> bool:
+        """True in the obstacle zone of an obstacle episode (terrain reward)."""
+        return (self.kind != "flat" and
+                self.cfg.obstacle_x - self.cfg.zone_before <= base_x <= self.landing_x)
+
+    def is_terrain_geom(self, gid: int) -> bool:
+        return gid in self._terrain_geoms
+
     # -- geometry ----------------------------------------------------------------------------
     def apply(self, kind: str, level: int) -> None:
         if kind not in TERRAIN_TYPES:
@@ -181,6 +199,11 @@ class ObstacleTerrain:
         start = ox + self.gap if self.gap > 0 else ox - SEAM_OVERLAP
         self.model.geom_pos[self._landing] = (start + self._landing_half_x, 0.0,
                                               self.step_h - self._landing_half_z)
+        # No gap: slide the runway under the landing box (removes the seam at obstacle_x).
+        runway = self._runway_pos0.copy()
+        if self.gap <= 0:
+            runway[0] += RUNWAY_UNDERLAP
+        self.model.geom_pos[self._runway] = runway
         # Unused hurdle: buried below the pit floor, so it cannot form a false floor in a gap.
         top = self.hurdle_h if self.hurdle_h > 0 else -(float(self.cfg.pit_depth) + 0.05)
         self.model.geom_pos[self._hurdle] = (ox, 0.0, top - HURDLE_HALF_Z)

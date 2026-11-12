@@ -240,6 +240,7 @@ class OnPolicyRunner:
                         info = infos[idx]
                         outcome = ('fall' if info.get('fell', False) else
                                    'heading' if info.get('yaw_fail', False) else
+                                   'stall' if info.get('stalled', False) else
                                    'success' if info.get('success', False) else 'timeout')
                         ep_outcomes_completed.append(outcome)
                         ep_outcomes_since_route_change.append(outcome)
@@ -343,7 +344,7 @@ class OnPolicyRunner:
             if self.env_cfg.waypoint.enabled:
                 recent = ep_outcomes_completed[-100:]
                 log_row['nav_episodes_recent'] = len(recent)
-                for outcome in ('success', 'fall', 'heading', 'timeout'):
+                for outcome in ('success', 'fall', 'heading', 'stall', 'timeout'):
                     log_row[f'nav_{outcome}_rate'] = (
                         round(recent.count(outcome) / len(recent), 4) if recent else None)
                 log_row['nav_waypoints_mean'] = (

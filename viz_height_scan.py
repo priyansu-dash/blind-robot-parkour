@@ -170,6 +170,11 @@ def make_env_and_policy(args):
         cfg.terrain.fixed_type = args.course
         cfg.terrain.fixed_level = args.level
         cfg.terrain.curriculum = False
+        if args.swing_per_leg:
+            cfg.terrain.swing_boost = True
+            cfg.terrain.swing_per_leg = True
+        if args.front_brace is not None:
+            cfg.terrain.front_brace = args.front_brace
         cfg.waypoint.points = cfg.terrain.goals
     else:
         cfg.terrain.enabled = False
@@ -218,6 +223,10 @@ def main():
     ap.add_argument("--level", type=int, default=0,
                     help="obstacle level 0-9: hurdle 3-20 cm, step 2-20 cm, gap 5-40 cm")
     ap.add_argument("--checkpoint", default=None, help="policy to drive the robot (default: CPG gait)")
+    ap.add_argument("--swing_per_leg", action="store_true",
+                    help="--course only: per-leg lift-then-reach swing (implies swing_boost)")
+    ap.add_argument("--front_brace", type=float, default=None,
+                    help="--course only: override terrain.front_brace [rad]")
     ap.add_argument("--static", action="store_true", help="freeze the robot at --x / --yaw (no physics)")
     ap.add_argument("--x", type=float, default=1.0, help="static base x [m]")
     ap.add_argument("--yaw", type=float, default=0.0, help="static yaw [deg]")

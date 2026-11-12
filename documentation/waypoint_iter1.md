@@ -4,7 +4,7 @@
 
 **Training-method documentation expanded: 30 October 2026. Implementation status:** iteration 1 is implemented, trained, and evaluated. Iteration 2's route curriculum and reward experiments are **not implemented or trained**. The later audit fixes, diagnostics, viewer, and MP4 recorder are iteration-1 support work, not an iteration-2 learning algorithm.
 
-This replaces the earlier “Phase 3 complete / 100% reliability” conclusion. The saved evaluations were largely accurate; their interpretation was too strong. The 27 October review checked all 44 screening records and ran **320 additional evaluation episodes** without launching a training campaign or pushing changes. The source and demo were subsequently pushed on 30 October at the user's request (commit `364ff18`). This methods expansion is a later documentation edit.
+This replaces the earlier “Phase 3 complete / 100% reliability” conclusion. The saved evaluations were largely accurate; their interpretation was too strong. The 27 October review checked all 44 screening records and ran **320 additional evaluation episodes** without launching a training campaign or pushing changes. The source and demo were subsequently pushed on 30 October (commit `364ff18`). This methods expansion is a later documentation edit.
 
 **Reading guide:** Section 2 explains the actual training experiment from scene to optimizer; Section 2.11 maps it to source files. Sections 4–6 explain evaluation and findings. Section 7 distinguishes later fixes from historical training. Sections 8–9 explain the decision and the still-unimplemented iteration-2 experiments.
 
@@ -385,7 +385,7 @@ Validation passed: **7 waypoint tests, 6 viewer tests, and 7 existing PPO/enviro
 
 1. Preserve 3200, 3800, their configs and hashes, and 6200/7999 as controls. Use new `a1_waypoint_v2_*` experiment names. Record the pre/post torque-correction boundary.
 2. Preserve the evaluation JSON and source manifest. The original write-up is backed up at `logs/waypoint_research_audit/20261027_080811/waypoint_iter1_before_review.md`.
-3. Follow the user’s local-first workflow. Training weights under `logs/` are ignored by Git; source rollback is not a weight backup. Back up weights deliberately before directory cleanup. Push only when requested.
+3. Follow the project's local-first workflow. Training weights under `logs/` are ignored by Git; source rollback is not a weight backup. Back up weights deliberately before directory cleanup. Push only finished, reviewed work.
 
 ### B. Define and implement the intended navigation envelope
 

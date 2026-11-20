@@ -944,6 +944,23 @@ class A1FlatEnv:
             "dof_error":         r_dof_err * rc.dof_error * dt,
             "feet_stumble":      r_stumble * float(getattr(self.cfg.terrain, "feet_stumble", 0.0)) * dt,
         }
+        # Segment C: obstacle-zone relief and energy, edge penalty (all off by default).
+        t = self._terrain
+        edge_term = 0.0
+        if t is not None and t.kind != "flat":
+            if t.in_zone(float(base_pos[0])):
+                relief = float(getattr(tc, "zone_relief", 1.0))
+                if relief != 1.0:
+                    for key in ("torques", "dof_acc", "action_rate", "action_magnitude"):
+                        rew_dict[key] *= relief
+                if getattr(tc, "zone_energy", 0.0):
+                    tau = self.data.actuator_force[self._actuator_indices]
+                    power = float(np.sum(np.maximum(tau * dof_vel, 0.0)))
+                    rew_dict["zone_energy"] = float(tc.zone_energy) * power * dt
+            if getattr(tc, "edge_penalty", 0.0):
+                n_edge = float(np.sum(contacts * self.foot_edge_mask()))
+                edge_term = (float(tc.edge_penalty) * n_edge * dt
+                             * float(self._runtime.get("penalty_ramp", 1.0)))
         total = sum(rew_dict.values())
         if posture:
             if getattr(tc, "posture_unclipped", True):
@@ -951,6 +968,10 @@ class A1FlatEnv:
             else:
                 total += sum(posture.values())
             rew_dict.update(posture)
+        if edge_term:
+            # Like the posture terms, after the >= 0 clip so that it always acts.
+            self._posture_unclipped = getattr(self, "_posture_unclipped", 0.0) + edge_term
+            rew_dict["feet_edge"] = edge_term
         return total, rew_dict
 
     def _foot_stumble(self) -> float:

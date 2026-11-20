@@ -156,6 +156,8 @@ class ObstacleTerrain:
             new = min(self.cfg.num_levels - 1, old + 1)
         elif self.max_x < self.cfg.obstacle_x - self.cfg.demote_margin:
             new = max(0, old - 1)
+        elif self.kind == "gap" and getattr(self.cfg, "gap_demote", False):
+            new = max(0, old - 1)       # reached the gap but did not land beyond it
         else:
             new = old
         self.levels[self.kind] = new

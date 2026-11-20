@@ -518,7 +518,15 @@ class OnPolicyRunner:
         values = {}
         if self.speed_gate_on:
             values["speed_cap"] = self.speed_cap
+        ramp_iters = int(getattr(self.env_cfg.terrain, "penalty_ramp_iters", 0))
+        if ramp_iters > 0:
+            values["penalty_ramp"] = self.penalty_ramp(self.route_updates, ramp_iters)
         return values
+
+    @staticmethod
+    def penalty_ramp(updates: int, ramp_iters: int) -> float:
+        """Weight factor of new penalties: 0.2 at the first update of the run, 1.0 after ramp_iters."""
+        return round(min(1.0, 0.2 + 0.8 * updates / max(1, ramp_iters)), 4)
 
     def _update_speed_gate(self, iteration: int):
         """Raise the speed cap once the last N sprint episodes tracked their command well enough."""

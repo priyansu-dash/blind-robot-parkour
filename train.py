@@ -128,6 +128,19 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--posture_residual_scope", choices=("all", "obstacle"), default=None,
                    help="Segment B: apply the posture residual penalty in all episodes (default) or only "
                         "in obstacle episodes")
+    p.add_argument("--edge_penalty", type=float, default=None,
+                   help="Segment C: per-second penalty per foot in contact within 5 cm of an obstacle edge "
+                        "(negative, e.g. -1.0; Extreme Parkour feet_edge)")
+    p.add_argument("--penalty_ramp", type=int, default=None, metavar="ITERS",
+                   help="Segment C: ramp the edge penalty from 0.2 to 1.0 of its weight over ITERS updates")
+    p.add_argument("--zone_relief", type=float, default=None,
+                   help="Segment C: multiply torque, joint-acceleration, action-rate and action-magnitude "
+                        "penalties by this factor inside the obstacle zone (e.g. 0.3)")
+    p.add_argument("--zone_energy", type=float, default=None,
+                   help="Segment C: per-second weight on positive mechanical power in the obstacle zone "
+                        "(negative; write --zone_energy=-5e-5, which matches the torque cost of the current gait)")
+    p.add_argument("--gap_demote", action="store_true",
+                   help="Segment C: demote a gap episode that reached the gap but did not land beyond it")
     p.add_argument("--no_stall_terminate", action="store_true",
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
@@ -267,6 +280,26 @@ def train(args: argparse.Namespace):
         c.speed_gate_ratio, c.speed_gate_episodes = float(ratio), int(episodes)
     if args.posture_residual_scope is not None:
         env_cfg.terrain.posture_residual_scope = args.posture_residual_scope
+    seg_c = (args.edge_penalty, args.penalty_ramp, args.zone_relief, args.zone_energy)
+    if (any(v is not None for v in seg_c) or args.gap_demote) and not args.terrain:
+        raise SystemExit("segment C flags need --terrain")
+    if args.edge_penalty is not None:
+        if args.edge_penalty > 0:
+            raise SystemExit("--edge_penalty is a penalty: pass a negative weight")
+        env_cfg.terrain.edge_penalty = float(args.edge_penalty)
+    if args.penalty_ramp is not None:
+        if args.edge_penalty is None or args.penalty_ramp < 1:
+            raise SystemExit("--penalty_ramp needs --edge_penalty and ITERS >= 1")
+        env_cfg.terrain.penalty_ramp_iters = int(args.penalty_ramp)
+    if args.zone_relief is not None:
+        if not 0 <= args.zone_relief <= 1:
+            raise SystemExit("--zone_relief must lie in [0, 1]")
+        env_cfg.terrain.zone_relief = float(args.zone_relief)
+    if args.zone_energy is not None:
+        if args.zone_energy > 0:
+            raise SystemExit("--zone_energy is a penalty: pass a negative weight")
+        env_cfg.terrain.zone_energy = float(args.zone_energy)
+    env_cfg.terrain.gap_demote = bool(args.gap_demote)
     if args.height_scan:
         env_cfg.height_scan.enabled = True
         env_cfg.height_scan.update_every = args.height_scan_update_every

@@ -387,6 +387,21 @@ class TerrainConfig:
     # Left/right hip-abduction symmetry (per second): x sum over the front and hind pairs of
     # ((q_L - d_L) + (q_R - d_R))^2. Mirrored splay is free (posture_hip handles it); a lean is not.
     posture_hip_sym: float = 0.0
+    # Segment C (all off by default).
+    # Edge penalty (Extreme Parkour feet_edge): per second, edge_penalty x number of feet in contact
+    # within 5 cm (along x) of an obstacle edge, in obstacle episodes. Added after the >= 0 clip and
+    # multiplied by the runner's penalty ramp (penalty_ramp_iters).
+    edge_penalty: float = 0.0
+    # Ramp for new penalties: weight factor 0.2 -> 1.0 linearly over this many updates (0 = full).
+    penalty_ramp_iters: int = 0
+    # Obstacle-zone relief: inside the zone the torque, joint-acceleration, action-rate and
+    # action-magnitude penalties are multiplied by zone_relief, and zone_energy (per second,
+    # negative) charges positive mechanical power sum(max(tau * qdot, 0)) [W]; braking is free.
+    zone_relief: float = 1.0
+    zone_energy: float = 0.0
+    # Gap curriculum: demote a gap episode that reached the gap but did not land beyond it
+    # (default rule: only episodes that never reached the obstacle are demoted).
+    gap_demote: bool = False
 
 
 @dataclass

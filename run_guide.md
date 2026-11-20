@@ -786,3 +786,37 @@ python viz_height_scan.py --course gap --level 5 --checkpoint <B checkpoint> --c
 ```
 
 After training I run selection, confirmation (at the standard commands and with `--level_cmd`) and the flat route suite. The B winner must restore the flat route suite (≥ 0.95) and raise approach speed without losing obstacle success.
+
+### 8.4 Segment C: edge penalty, obstacle-zone relief, gap demotion
+
+New flags (all off by default; old checkpoints replay bit-identically, checked on 120 reference episodes):
+
+| flag | effect |
+|---|---|
+| `--edge_penalty -1.0` | per second, per foot in contact within 5 cm (along x) of an obstacle edge (Extreme Parkour `feet_edge`); added after the ≥ 0 reward clip so it always acts. Logged as `rew_feet_edge` |
+| `--penalty_ramp 300` | the edge penalty starts at 0.2 of its weight and reaches full weight after 300 updates |
+| `--zone_relief 0.3` | inside the obstacle zone, the torque, joint-acceleration, action-rate and action-magnitude penalties are multiplied by 0.3 |
+| `--zone_energy=-5e-5` | inside the zone, charges positive mechanical power (braking is free). Write it with `=`, because argparse rejects `-5e-5` as a separate value |
+| `--gap_demote` | gap curriculum: an episode that reaches the gap but does not land beyond it lowers the level. Today the gap level stays stuck near 4 (handoff §18) |
+
+**Calibration** (best policy, hurdle and step L3/L6 and gap L3, in-zone steps): per step, torque −1.8e-4, joint acceleration −2.2e-3, action rate −1.2e-3. The penalties that resist a push-off are joint acceleration and action rate, not torque, so the relief scales all four. The mean positive power is 197 W, so −5e-5 per W·s costs the same as the torque term on the current gait.
+
+**Train.** `B_WIN` and `B_FLAGS` are the segment-B winner and its flags, which I report. Six runs, about 17 min each:
+```bash
+B_WIN=<B winner checkpoint>
+B_FLAGS="<B winner flags, e.g. --level_cmd 1.5 --sprint 0.2 1.5 --speed_gate 1.0 0.1 0.85 100>"
+C_COMMON="${A_COMMON/--init_from $BEST/--init_from $B_WIN} $A_FLAG $B_FLAGS"
+for s in 42 43; do
+  python train.py $C_COMMON --edge_penalty -1.0 --penalty_ramp 300 --seed $s --experiment a1_C1_edge_s$s
+  python train.py $C_COMMON --zone_relief 0.3 --zone_energy=-5e-5 --seed $s --experiment a1_C2_zone_s$s
+  python train.py $C_COMMON --gap_demote --seed $s --experiment a1_C3_gapdemote_s$s
+done
+```
+The control is the B winner itself, already measured. Arms that each help are combined (one 2-seed confirmation run) before D.
+
+**Watch** (window):
+```bash
+python viz_height_scan.py --course step --level 6 --checkpoint <C checkpoint> --cmd_vel 1.0
+python viz_height_scan.py --course gap --level 4 --checkpoint <C checkpoint> --cmd_vel 1.2
+```
+What should change: C1, fewer edge touchdowns and hind feet taking off further from the edge; C2, a stronger push-off near obstacles (higher `peak`); C3, the gap level moving in training (`terrain_gap_level`) instead of sitting near 4.

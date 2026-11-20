@@ -69,9 +69,22 @@ def make_terrain_env(ckpt_path, kind, level, cmd_range, cpg_config_from=None):
     return env, policy
 
 
+class _SkillPadded:
+    """A --skill_obs policy on the flat route courses (terrain off): appends the constant
+    flat-ground skill input, as eval_waypoint_iter2 does (flat_skill_pad)."""
+
+    def __init__(self, policy, pad):
+        import torch
+        self.policy, self.pad = policy, torch.from_numpy(pad.astype(np.float32)).unsqueeze(0)
+
+    def act_inference(self, x):
+        import torch
+        return self.policy.act_inference(torch.cat([x, self.pad.expand(x.shape[0], -1)], dim=1))
+
+
 def make_waypoint_env(ckpt_path, points, cmd_range, cpg_config_from=None):
     """Same configuration as eval_waypoint_iter2.evaluate_job (no noise or pushes)."""
-    from eval_waypoint_iter2 import _load
+    from eval_waypoint_iter2 import _load, flat_skill_pad
     from a1_parkour_mujoco.env import A1FlatEnv
     from a1_parkour_mujoco.policy import ActorCritic
     cpg = ckpt_path == "cpg"
@@ -80,9 +93,13 @@ def make_waypoint_env(ckpt_path, points, cmd_range, cpg_config_from=None):
     env = A1FlatEnv(copy.deepcopy(cfg))
     policy = None
     if not cpg:
-        policy = ActorCritic(env.observation_space_dim, env.action_space_dim, **ckpt["policy_config"])
+        pad = flat_skill_pad(ckpt, cfg, env.observation_space_dim)
+        n_in = env.observation_space_dim + (0 if pad is None else len(pad))
+        policy = ActorCritic(n_in, env.action_space_dim, **ckpt["policy_config"])
         policy.load_state_dict(ckpt["actor_critic"])
         policy.eval()
+        if pad is not None:
+            policy = _SkillPadded(policy, pad)
     return env, policy
 
 

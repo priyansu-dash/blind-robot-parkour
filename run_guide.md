@@ -820,3 +820,46 @@ python viz_height_scan.py --course step --level 6 --checkpoint <C checkpoint> --
 python viz_height_scan.py --course gap --level 4 --checkpoint <C checkpoint> --cmd_vel 1.2
 ```
 What should change: C1, fewer edge touchdowns and hind feet taking off further from the edge; C2, a stronger push-off near obstacles (higher `peak`); C3, the gap level moving in training (`terrain_gap_level`) instead of sitting near 4.
+
+### 8.5 Segment D: take-off prior with a scheduled fade
+
+`--takeoff_prior LEAD DUR HIND_DELAY CROUCH PUSH_F PUSH_H HIP` adds a scripted motion to the joint targets, once per obstacle episode:
+- it starts when the front feet are LEAD m before the first edge;
+- each leg runs a crouch (first 40 % of DUR) and then a push (last 60 %); the hind legs start HIND_DELAY s later.
+
+`--prior_fade START END` sets its weight: 1 until update START, then a cosine fade to exactly 0 at END. `train.py` refuses END ≥ `--max_iter`, so every run ends without the prior. `--prior_types hurdle gap` restricts it to those obstacles. The weight and the motion phase are critic inputs [23] and [24].
+
+Every checkpoint stores the weight it was trained with (`prior_weight`). `eval_terrain.py` and `viz_height_scan.py` replay that weight by default, and `--prior_weight 0` scores without the prior. With the fade above, checkpoints from update END on are prior-free, and those are the ones that count. `viz_height_scan.py --prior_params <7 values>` adds the prior to any policy, so search results can be watched.
+
+**Open-loop search** (`search_takeoff.py`, best policy, command 1.0, seeds 30000+; `logs/terrain_validation/takeoff_*`):
+- 64 parameter sets in two grids, 10 episodes per cell. No set beats the no-prior policy by more than the noise. Stronger pushes raise the peak base height over the obstacle (0.23 → 0.29 m) but lower success.
+- Three candidates confirmed with 30 episodes per cell (seeds 31000+): no-prior 0.39 overall; mild 0.34; crouch-only 0.32; strong 0.28.
+- Almost all of the loss is on steps (step L6 0.63 → about 0.3). On hurdles and gaps the mild prior is about neutral (hurdle L6/L8 0.60/0.27 against 0.60/0.20; gap L3/L5 0.50/0.20 against 0.53/0.23).
+- So the prior is restricted to hurdles and gaps, and two strengths go into training, where the policy adapts to the motion.
+
+Before training I re-run the search on the C winner (faster policy), and the parameters below are updated if it changes the ranking:
+```bash
+python search_takeoff.py --checkpoint $C_WIN --cmd 1.0 --prior_types hurdle gap --out logs/terrain_validation/takeoff_search_C
+```
+
+**Train** (warm start from the C winner with its flags; 4 runs, about 17 min each). The weight is 1 until update 300, fades to 0 by update 600, and the last 200 updates are prior-free:
+```bash
+C_WIN=<C winner checkpoint>
+C_FLAGS="<C winner flags>"
+D_COMMON="${A_COMMON/--init_from $BEST/--init_from $C_WIN} $A_FLAG $B_FLAGS $C_FLAGS --prior_fade 300 600 --prior_types hurdle gap"
+for s in 42 43; do
+  python train.py $D_COMMON --takeoff_prior 0.15 0.3 0.1 0.2 0.4 0.4 0.3 --seed $s --experiment a1_D1_prior_mild_s$s
+  python train.py $D_COMMON --takeoff_prior 0.25 0.2 0.1 0.5 0.8 0.8 0.3 --seed $s --experiment a1_D2_prior_strong_s$s
+done
+```
+`prior_weight` in `training_log.csv` shows the schedule. Only checkpoints from update 600 on (weight 0) are candidates.
+
+**Watch** (window):
+```bash
+# the prior on the current best policy, before any training (mild, then strong)
+python viz_height_scan.py --course hurdle --level 8 --checkpoint $BEST --cmd_vel 1.0 --prior_params 0.15 0.3 0.1 0.2 0.4 0.4 0.3
+python viz_height_scan.py --course gap --level 5 --checkpoint $BEST --cmd_vel 1.0 --prior_params 0.25 0.2 0.1 0.5 0.8 0.8 0.3
+# a trained D policy without the prior (update 600 or later)
+python viz_height_scan.py --course hurdle --level 8 --checkpoint <D checkpoint> --cmd_vel 1.2 --prior_weight 0
+```
+Success criterion (handoff §19): flight phases and a higher `peak` at levels 5–7 on prior-free checkpoints, with no loss on levels 0–6 or on the flat route suite.

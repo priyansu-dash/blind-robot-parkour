@@ -402,6 +402,25 @@ class TerrainConfig:
     # Gap curriculum: demote a gap episode that reached the gap but did not land beyond it
     # (default rule: only episodes that never reached the obstacle are demoted).
     gap_demote: bool = False
+    # Segment D: take-off prior (off by default). Once per obstacle episode, when the front feet
+    # come within prior_lead metres of the first obstacle edge, a scripted motion is added to the
+    # joint targets for prior_duration seconds (the hind legs start prior_hind_delay seconds later):
+    #   first 40 %: crouch  - calf flexes by prior_crouch, thigh by prior_crouch / 2 (sine bump)
+    #   last 60 %:  push    - calf extends by prior_push_front / prior_push_hind, thigh by prior_hip
+    # scaled by the runner's prior weight, which follows prior_fade = (start, end) updates: 1 until
+    # start, then a cosine fade to exactly 0 at end (train.py requires the run to reach end).
+    takeoff_prior: bool = False
+    prior_lead: float = 0.25
+    prior_duration: float = 0.3
+    prior_hind_delay: float = 0.15
+    prior_crouch: float = 0.3
+    prior_push_front: float = 0.6
+    prior_push_hind: float = 0.6
+    prior_hip: float = 0.2
+    prior_fade: Tuple[int, int] = (0, 0)
+    # Obstacle types the prior acts on. The open-loop search (run_guide 8.5) found it costs step
+    # success (L6 0.63 -> about 0.3) while being about neutral on hurdles and gaps.
+    prior_types: Tuple[str, ...] = ("hurdle", "step", "gap")
 
 
 @dataclass

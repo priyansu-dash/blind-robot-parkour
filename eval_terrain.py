@@ -63,9 +63,15 @@ def evaluate_job(job):
         t.swing_per_leg = True
     if job.get("front_brace") is not None:
         t.front_brace = float(job["front_brace"])
+    for key, value in (job.get("terrain_overrides") or {}).items():   # take-off prior search
+        setattr(t, key, value)
     t.stall_terminate = False   # training-only: score every policy to the full time limit
     cfg.waypoint.points = tuple(map(tuple, t.goals))      # flat control: same straight course
     env = A1FlatEnv(copy.deepcopy(cfg))
+    if getattr(t, "takeoff_prior", False):
+        # Segment D: replay the checkpoint's prior weight unless overridden (--prior_weight).
+        w = job.get("prior_weight")
+        env.set_runtime(prior_weight=float(w if w is not None else (ckpt.get("prior_weight") or 0.0)))
     policy = None
     if not job["cpg"]:
         policy = ActorCritic(env.observation_space_dim, env.action_space_dim, **ckpt["policy_config"])
@@ -194,13 +200,16 @@ def main():
     ap.add_argument("--level_cmd", action="store_true",
                     help="keep the checkpoint's level-tied obstacle commands (training --level_cmd); "
                          "default: every level uses --cmd_range")
+    ap.add_argument("--prior_weight", type=float, default=None,
+                    help="take-off prior weight for checkpoints trained with it (default: the checkpoint's own)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     if (args.seed_base >= FINAL_TEST_SEED_BASE) != args.final_test:
         raise SystemExit("Seeds >= 50000 are reserved: use them only together with --final_test")
     cmd_range = sorted(args.cmd_range)
     suffix = f"@cmd{cmd_range[0]:g}-{cmd_range[1]:g}" + ("+perleg" if args.swing_per_leg else "") + (
-        f"+brace{args.front_brace:g}" if args.front_brace is not None else "") + ("+lvlcmd" if args.level_cmd else "")
+        f"+brace{args.front_brace:g}" if args.front_brace is not None else "") + ("+lvlcmd" if args.level_cmd else "") + (
+        f"+prior{args.prior_weight:g}" if args.prior_weight is not None else "")
 
     ckpts = list(args.checkpoints)
     for pattern in args.runs:
@@ -217,7 +226,7 @@ def main():
             [(args.cpg_reference, True, "zero_residual_cpg")] if args.cpg_reference else []):
         for kind in args.types:
             for lvl in (args.levels if kind != "flat" else [0]):
-                jobs.append(dict(checkpoint=ck, label=label + suffix, type=kind, level=lvl, cpg=cpg, swing_per_leg=args.swing_per_leg, front_brace=args.front_brace, level_cmd=args.level_cmd,
+                jobs.append(dict(checkpoint=ck, label=label + suffix, type=kind, level=lvl, cpg=cpg, swing_per_leg=args.swing_per_leg, front_brace=args.front_brace, level_cmd=args.level_cmd, prior_weight=args.prior_weight,
                                  episodes=args.episodes, seed_base=args.seed_base, cmd_range=cmd_range))
     os.makedirs(args.out, exist_ok=True)
     print(f"{len(ckpts) + bool(args.cpg_reference)} policies x {len(jobs) // max(1, len(ckpts) + bool(args.cpg_reference))} "

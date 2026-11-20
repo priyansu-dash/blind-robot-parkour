@@ -303,9 +303,52 @@ class A1FlatEnv:
         out[23], out[24] = self._prior_state()
         return out.astype(np.float32)
 
+    def _prior_on(self) -> bool:
+        return self._terrain is not None and bool(getattr(self.cfg.terrain, "takeoff_prior", False))
+
     def _prior_state(self):
-        """(weight, phase) of the take-off prior; (0, 0) until segment D enables it."""
-        return 0.0, 0.0
+        """(weight, phase) of the take-off prior: phase = progress of the front-leg motion in
+        [0, 1] while it runs, else 0."""
+        if not self._prior_on():
+            return 0.0, 0.0
+        w = float(self._runtime.get("prior_weight", 1.0))
+        if self._prior_t0 is None:
+            return w, 0.0
+        tau = (self._episode_steps - self._prior_t0) * self.policy_dt / float(self.cfg.terrain.prior_duration)
+        return w, float(tau) if 0.0 <= tau < 1.0 else 0.0
+
+    def _update_takeoff_prior(self):
+        """Trigger the take-off motion and return its joint-target offset [rad] for this step."""
+        tc, t = self.cfg.terrain, self._terrain
+        offset = np.zeros(self.num_dof)
+        if t.kind == "flat" or t.kind not in tuple(getattr(tc, "prior_types", ("hurdle", "step", "gap"))):
+            return offset
+        if self._prior_t0 is None:
+            front_x = float(np.mean([self.data.geom_xpos[g][0] for g in self._ordered_foot_geom_ids[:2]]))
+            if front_x >= t.edges()[0] - float(tc.prior_lead):
+                self._prior_t0 = self._episode_steps
+            else:
+                return offset
+        w = float(self._runtime.get("prior_weight", 1.0))
+        if w <= 0.0:
+            return offset
+        elapsed = (self._episode_steps - self._prior_t0) * self.policy_dt
+        dur = float(tc.prior_duration)
+        for leg in range(4):                      # FL, FR, RL, RR; thigh 4 + leg, calf 8 + leg
+            hind = leg >= 2
+            tau = (elapsed - (float(tc.prior_hind_delay) if hind else 0.0)) / dur
+            if not 0.0 <= tau < 1.0:
+                continue
+            if tau < 0.4:
+                bump = math.sin(math.pi * tau / 0.4)
+                offset[8 + leg] -= float(tc.prior_crouch) * bump
+                offset[4 + leg] += 0.5 * float(tc.prior_crouch) * bump
+            else:
+                bump = math.sin(math.pi * (tau - 0.4) / 0.6)
+                push = float(tc.prior_push_hind if hind else tc.prior_push_front)
+                offset[8 + leg] += push * bump
+                offset[4 + leg] += float(tc.prior_hip) * bump
+        return w * offset
 
     # -- runtime settings pushed by the trainer each update (schedules, caps) ------------------
     def set_runtime(self, **values):
@@ -380,6 +423,8 @@ class A1FlatEnv:
             self._height_scanner.reset()
         self._progress_hist = []
         self._cross_paid = False
+        self._prior_t0 = None
+        self._prior_offset = None
 
         return self._compute_obs()
 
@@ -387,6 +432,9 @@ class A1FlatEnv:
         """Apply action, run physics sub-steps, return (obs, reward, done, info)."""
         clip_val = 1.2 / self.cfg.control.action_scale
         action = np.clip(action, -clip_val, clip_val)
+
+        # Segment D: take-off prior offset for this policy step (zero unless enabled and active).
+        self._prior_offset = self._update_takeoff_prior() if self._prior_on() else None
 
         # Decimation inner loop
         applied_torque_sq_sum = 0.0
@@ -773,6 +821,9 @@ class A1FlatEnv:
                       + action * residual_scale)
         else:
             target = action * cfg.action_scale + self._default_dof_pos
+        prior = getattr(self, "_prior_offset", None)
+        if prior is not None:
+            target = target + prior
 
         q = self._get_dof_pos()
         dq = self._get_dof_vel()

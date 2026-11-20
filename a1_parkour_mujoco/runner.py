@@ -398,6 +398,9 @@ class OnPolicyRunner:
                     log_row[f'terrain_{kind}_level'] = round(float(np.mean([r[1] for r in rows])), 2) if rows else None
                     log_row[f'terrain_{kind}_cross_rate'] = round(float(np.mean([r[2] for r in rows])), 3) if rows else None
 
+            if getattr(self.env_cfg.terrain, "takeoff_prior", False):
+                log_row['prior_weight'] = round(self.prior_weight(self.route_updates - 1,
+                                                                  *self.env_cfg.terrain.prior_fade), 4)
             if self.speed_gate_on or getattr(self.env_cfg.command, "sprint_frac", 0.0) > 0:
                 log_row['speed_cap'] = self.speed_cap
                 log_row['sprint_track_ratio'] = (round(float(np.mean(self.sprint_ratios[-100:])), 4)
@@ -454,6 +457,9 @@ class OnPolicyRunner:
             "route_level":     self.route_level,
             "route_updates":   self.route_updates,
             "speed_cap":       self.speed_cap,
+            # Prior weight in effect for this checkpoint's last update (evaluators replay it).
+            "prior_weight":    (self.prior_weight(max(0, self.route_updates - 1), *self.env_cfg.terrain.prior_fade)
+                                if getattr(self.env_cfg.terrain, "takeoff_prior", False) else None),
             "rng_state": {
                 # Plain Python types so torch.load(weights_only=True) still works.
                 "numpy": [v.tolist() if isinstance(v, np.ndarray) else v for v in np.random.get_state()],
@@ -518,10 +524,22 @@ class OnPolicyRunner:
         values = {}
         if self.speed_gate_on:
             values["speed_cap"] = self.speed_cap
+        if getattr(self.env_cfg.terrain, "takeoff_prior", False):
+            values["prior_weight"] = self.prior_weight(self.route_updates, *self.env_cfg.terrain.prior_fade)
         ramp_iters = int(getattr(self.env_cfg.terrain, "penalty_ramp_iters", 0))
         if ramp_iters > 0:
             values["penalty_ramp"] = self.penalty_ramp(self.route_updates, ramp_iters)
         return values
+
+    @staticmethod
+    def prior_weight(updates: int, start: int, end: int) -> float:
+        """Take-off prior weight: 1 until `start` updates of this run, cosine fade to exactly 0 at `end`."""
+        import math
+        if updates <= start:
+            return 1.0
+        if updates >= end:
+            return 0.0
+        return 0.5 * (1.0 + math.cos(math.pi * (updates - start) / (end - start)))
 
     @staticmethod
     def penalty_ramp(updates: int, ramp_iters: int) -> float:

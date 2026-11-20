@@ -817,3 +817,21 @@ The §19 order was written before any measurement. The Phase-5.1 reference (§21
 | H | 5.10 | Gate (30000+ selection, 40000+ confirmation, 50000+ once) |
 
 **Every phase reports the reference table (`eval_terrain.py` with jump metrics) and the flat route suite.** Commands: `run_guide.md` §8.2 onward.
+
+## 23. Segments A–D implemented (20 November)
+
+The code for segments A–D is in (commands: `run_guide.md` §8.2–8.5). Every option is opt-in. The best checkpoint replays bit-identically with all options off, checked on 400 reference episodes (seeds 40000+, all types, levels 3/6/9). There are 156 unit tests.
+
+| segment | flags | tests |
+|---|---|---|
+| A | `--privileged_critic` (25 critic-only inputs; zero-column warm start) | `test_privileged_critic.py` |
+| B | `--level_cmd`, `--sprint`, `--speed_gate`, `--posture_residual_scope` | `test_speed_commands.py` |
+| C | `--edge_penalty` + `--penalty_ramp`, `--zone_relief`, `--zone_energy`, `--gap_demote` | `test_zone_rewards.py` |
+| D | `--takeoff_prior` (7 parameters), `--prior_fade`, `--prior_types`; `search_takeoff.py` | `test_takeoff_prior.py` |
+
+Measurements made while implementing:
+- **Speed** (`speedcheck_cmd*`): the best policy runs 1.03 m/s at a 1.0 command and 1.25 m/s at 1.5, and under-tracks only low commands. Speed alone lowers hurdle L6 success (0.90 → 0.60 at 1.0 m/s).
+- **Penalty sizes in the obstacle zone:** joint acceleration (−2.2e-3 per step) and action rate (−1.2e-3) dominate. Torque is −1.8e-4; positive power is 197 W on average.
+- **Take-off prior, open loop:** no gain on the untrained policy. The loss is on steps, so in training the prior is restricted to hurdles and gaps (run_guide §8.5).
+
+Run order: A → B → C → D, each warm-starting from the previous winner. I evaluate after each segment.

@@ -141,6 +141,14 @@ def get_args() -> argparse.Namespace:
                         "(negative; write --zone_energy=-5e-5, which matches the torque cost of the current gait)")
     p.add_argument("--gap_demote", action="store_true",
                    help="Segment C: demote a gap episode that reached the gap but did not land beyond it")
+    p.add_argument("--takeoff_prior", type=float, nargs=7, default=None,
+                   metavar=("LEAD", "DUR", "HIND_DELAY", "CROUCH", "PUSH_F", "PUSH_H", "HIP"),
+                   help="Segment D: scripted take-off motion added to the joint targets near an obstacle "
+                        "(see TerrainConfig.takeoff_prior); needs --prior_fade")
+    p.add_argument("--prior_fade", type=int, nargs=2, default=None, metavar=("START", "END"),
+                   help="Segment D: prior weight 1 until START updates, cosine fade to 0 at END (< --max_iter)")
+    p.add_argument("--prior_types", nargs="+", choices=("hurdle", "step", "gap"), default=None,
+                   help="Segment D: obstacle types the take-off prior acts on (default all three)")
     p.add_argument("--no_stall_terminate", action="store_true",
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
@@ -300,6 +308,29 @@ def train(args: argparse.Namespace):
             raise SystemExit("--zone_energy is a penalty: pass a negative weight")
         env_cfg.terrain.zone_energy = float(args.zone_energy)
     env_cfg.terrain.gap_demote = bool(args.gap_demote)
+    if (args.takeoff_prior is None) != (args.prior_fade is None):
+        raise SystemExit("--takeoff_prior and --prior_fade go together")
+    if args.takeoff_prior is not None:
+        if not args.terrain:
+            raise SystemExit("--takeoff_prior needs --terrain")
+        lead, dur, delay, crouch, push_f, push_h, hip = args.takeoff_prior
+        start, end = args.prior_fade
+        if not 0 <= start < end:
+            raise SystemExit("--prior_fade needs 0 <= START < END")
+        if end >= args.max_iter:
+            raise SystemExit(f"--prior_fade END ({end}) must be below --max_iter ({args.max_iter}): the run must "
+                             "finish with the prior weight at 0, so the final policy does not depend on it")
+        if lead <= 0 or dur <= 0 or delay < 0:
+            raise SystemExit("--takeoff_prior needs LEAD > 0, DUR > 0, HIND_DELAY >= 0")
+        t = env_cfg.terrain
+        t.takeoff_prior = True
+        t.prior_lead, t.prior_duration, t.prior_hind_delay = float(lead), float(dur), float(delay)
+        t.prior_crouch, t.prior_push_front, t.prior_push_hind, t.prior_hip = map(float, (crouch, push_f, push_h, hip))
+        t.prior_fade = (int(start), int(end))
+        if args.prior_types is not None:
+            t.prior_types = tuple(args.prior_types)
+    elif args.prior_types is not None:
+        raise SystemExit("--prior_types needs --takeoff_prior")
     if args.height_scan:
         env_cfg.height_scan.enabled = True
         env_cfg.height_scan.update_every = args.height_scan_update_every

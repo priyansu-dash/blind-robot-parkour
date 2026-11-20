@@ -195,8 +195,18 @@ def make_env_and_policy(args):
     cfg.domain_rand.randomize_base_mass = False
     cfg.domain_rand.randomize_motor_strength = False
     cfg.env.episode_length_s = max(cfg.env.episode_length_s, args.duration + 1.0)
+    if getattr(args, "prior_params", None) is not None:
+        t = cfg.terrain
+        t.takeoff_prior = True
+        (t.prior_lead, t.prior_duration, t.prior_hind_delay, t.prior_crouch, t.prior_push_front,
+         t.prior_push_hind, t.prior_hip) = args.prior_params
+        t.prior_types = ("hurdle", "step", "gap")
     np.random.seed(args.seed)
     env = A1FlatEnv(cfg)
+    if getattr(cfg.terrain, "takeoff_prior", False):
+        default = 1.0 if getattr(args, "prior_params", None) is not None else ((ckpt or {}).get("prior_weight") or 0.0)
+        w = args.prior_weight if args.prior_weight is not None else default
+        env.set_runtime(prior_weight=float(w))
     policy = None
     if ckpt is not None:
         policy = ActorCritic(env.observation_space_dim, env.action_space_dim, **ckpt["policy_config"])
@@ -245,6 +255,12 @@ def main():
     ap.add_argument("--fps", type=int, default=25)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--cmd_vel", type=float, default=None, help="hold the speed command at this value [m/s]")
+    ap.add_argument("--prior_params", type=float, nargs=7, default=None,
+                    metavar=("LEAD", "DUR", "HIND_DELAY", "CROUCH", "PUSH_F", "PUSH_H", "HIP"),
+                    help="add the take-off prior with these parameters (as train.py --takeoff_prior) to any "
+                         "policy, at weight 1 unless --prior_weight is given (to watch search results)")
+    ap.add_argument("--prior_weight", type=float, default=None,
+                    help="take-off prior weight (default: the checkpoint's own; 0 = without the prior)")
     args = ap.parse_args()
 
     import mujoco

@@ -643,3 +643,72 @@ python make_comparison_videos.py terrain --type step --level 6 --seed 40000 \
     --checkpoints <before.pt> <after.pt> --labels "Before" "After" --out media/cmp.mp4
 ```
 Both scripts read `logs/terrain_validation/presentation_compare` and `logs/waypoint_v2_validation/presentation_compare`; the commands that produce them are at the top of `media/presentation/README.md`.
+
+## 8. Phase 5, jump plan (Phase-5.1 onward; handoff §19)
+
+Every phase below adds opt-in flags only, so older checkpoints replay unchanged. Paste this setup block into each new terminal:
+
+```bash
+conda activate drone_env
+BEST=logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt      # current best (handoff §18, §20)
+HS=logs/a1_spec_hs_s42/20261112_214940/ckpt_000500.pt        # its warm start
+G4=logs/a1_terrain_swing64_cap_s42/20261111_213205/ckpt_000300.pt   # 11 Nov Gate 4 checkpoint
+P4=logs/a1_waypoint_scan_flat_s42/20261109_211615/ckpt_000700.pt    # Phase 4 parent (flat only)
+TV=logs/terrain_validation
+SPEC="--cmd_range 0.5 0.8"
+```
+
+### 8.1 Phase-5.1: reference table with jump metrics (no training)
+
+`eval_terrain.py` now also records jump metrics for every episode (`jump_metrics.py`). They go to `episodes.csv` and to `summary.json` under each cell's `jump` key, and a second table is printed:
+
+| column | meaning |
+|---|---|
+| `v_app` | mean forward speed while the base is 0.75 m to 0.25 m before the first edge [m/s] |
+| `peak` | highest base height above the obstacle top while within 0.3 m of the obstacle [m] |
+| `fly%` | episodes with a flight phase (no robot-terrain contact) of at least 40 ms near the obstacle |
+| `fly_s` | mean longest flight near the obstacle [s] |
+| `to_F` / `to_H` | take-off distance: last contact of the front / hind feet before the first edge [m] |
+| `edge` | foot touchdowns within 5 cm of an edge, per episode |
+| `riser` | contacts on near-vertical terrain faces (riser, hurdle side, gap wall, box corner), per episode |
+| main failure | most common cause (`gap_fall`, `riser_hit`, `edge_slip`, or the terminal) and where it happened |
+
+**Step 1: tests** (seconds)
+```bash
+python -m unittest test_jump_metrics -v
+```
+
+**Step 2: reference table on confirmation seeds 40000+** (5 policies, levels 0–9, 40 episodes per cell; about 10 min on 24 workers)
+```bash
+python eval_terrain.py --seed_base 40000 --levels 0 1 2 3 4 5 6 7 8 9 --episodes 40 --workers 24 $SPEC \
+    --checkpoints $BEST $HS $G4 $P4 --cpg_reference $P4 --out $TV/phase51_reference
+```
+
+**Step 3: Gate 4 in the fixed simulator** (pooled crossing per type with 95 % Wilson intervals; Gate 4 holds if `$BEST`'s hurdle interval lies above both `zero_residual_cpg` and the Phase 4 parent)
+```bash
+python - $TV/phase51_reference <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1] + "/summary.json"))["summary"]
+for label, r in s.items():
+    print(label)
+    for kind, t in r["by_type"].items():
+        lo, hi = t["cross_wilson95"]
+        print(f"   {kind:7s} cross {t['cross_rate']:.3f} [{lo:.3f}, {hi:.3f}]  success {t['success_rate']:.3f}")
+PY
+```
+
+**Step 4: flat route suite, non-regression** (the Phase 3 parent scored 0.99)
+```bash
+python eval_waypoint_iter2.py --seed_base 40000 --episodes 40 $SPEC --workers 24 --checkpoints $P4 $BEST \
+    --out logs/waypoint_v2_validation/phase51_flat_check
+```
+
+**Step 5: look at the jumps** (live window; then an offscreen MP4 of the same seed for both policies)
+```bash
+python viz_height_scan.py --course hurdle --level 9 --checkpoint $BEST
+python viz_height_scan.py --course gap --level 5 --checkpoint $BEST
+python make_comparison_videos.py terrain --type hurdle --level 9 --seed 40000 \
+    --checkpoints $G4 $BEST --labels "Gate 4 (11 Nov)" "Best (s44/650)" --out media/phase51_hurdle_L9.mp4
+```
+
+Paste the step 2 output (both tables), step 3 and step 4 back. The step 2 table becomes the reference that every later phase is compared against.

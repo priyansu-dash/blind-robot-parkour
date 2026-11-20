@@ -10,6 +10,8 @@ Metrics per (type, level):
   cross    base got past the landing point (obstacle_x + promote_margin = 3.2 m): the obstacle metric
   success  all three goals reached within the episode
   fall / heading / timeout   how the other episodes ended
+  jump metrics (Phase-5.1, jump_metrics.py): approach speed, peak base height over the obstacle top,
+           flight time, take-off distance, edge touchdowns, riser hits, failure point and cause
 
 Plan Gate 4 asks for crossing "more often than an untrained baseline": compare against the
 zero-residual CPG gait (--cpg_reference) and against the flat-ground parent policies.
@@ -38,6 +40,7 @@ from pathlib import Path
 import numpy as np
 
 from eval_waypoint_iter2 import FINAL_TEST_SEED_BASE, _load, checkpoint_labels, wilson
+from jump_metrics import observe, summarize_cell, tracker_for
 
 TYPES = ("flat", "hurdle", "step", "gap")
 
@@ -74,6 +77,7 @@ def evaluate_job(job):
         seed = job["seed_base"] + j
         random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
         obs = env.reset()
+        tracker = tracker_for(env)
         terminal, info, step = None, {}, 0
         for step in range(env.max_steps):
             if policy is None:
@@ -84,6 +88,7 @@ def evaluate_job(job):
             obs, reward, done, info = env.step(action)
             if not np.isfinite(obs).all() or not math.isfinite(reward):
                 raise RuntimeError(f"nonfinite: {job['checkpoint']} {job['type']}@{job['level']} seed {seed}")
+            tracker.update(**observe(env))
             if done:
                 terminal = ("fall" if info["fell"] else "heading" if info["yaw_fail"]
                             else "success" if info["success"] else "timeout")
@@ -94,7 +99,9 @@ def evaluate_job(job):
             size_m=round(obstacle_size(t, job["type"], job["level"]), 4), seed=seed,
             terminal=terminal or "timeout", crossed=bool(max_x >= landing_x),
             waypoints=int(info.get("waypoints_reached", 0)), max_x=round(max_x, 3),
-            seconds=round((step + 1) * env.policy_dt, 2)))
+            seconds=round((step + 1) * env.policy_dt, 2),
+            **{k: (round(v, 4) if isinstance(v, float) else v)
+               for k, v in tracker.result(terminal or "timeout").items()}))
     env.close()
     return records
 
@@ -119,6 +126,7 @@ def summarize(records):
                     "cross_rate": k_cross / n, "cross_wilson95": wilson(k_cross, n),
                     "success_rate": k_succ / n,
                     **{f"{o}_rate": sum(r["terminal"] == o for r in lr) / n for o in ("fall", "heading", "timeout")},
+                    "jump": summarize_cell(lr),
                 }
             k = sum(r["crossed"] for r in kr)
             s["by_type"][kind] = {"cross_rate": k / len(kr), "cross_wilson95": wilson(k, len(kr)),
@@ -139,6 +147,30 @@ def print_table(summary):
                 c = t["levels"].get(str(l))
                 cells.append(f"{c['cross_rate']:5.2f} / {c['success_rate']:4.2f}" if c else f"{'-':>13s}")
             print(f"  {kind:7s} " + " ".join(f"{c:>13s}" for c in cells))
+        print_jump_table(s)
+
+
+def _fmt(v, spec):
+    if v is None:
+        return f"{'-':>{spec.split('.')[0]}s}"
+    return format(v, spec)
+
+
+def print_jump_table(s):
+    """Per (type, level): mean jump metrics and the most common failure cause."""
+    print(f"  {'cell':10s} {'v_app':>6s} {'peak':>6s} {'fly%':>5s} {'fly_s':>6s} {'to_F':>6s} {'to_H':>6s} "
+          f"{'edge':>5s} {'riser':>5s}  main failure")
+    for kind, t in s["by_type"].items():
+        for lvl, c in t["levels"].items():
+            j = c["jump"]
+            causes = sorted(j["fail_cause"].items(), key=lambda kv: -kv[1])
+            where = sorted(j["fail_where"].items(), key=lambda kv: -kv[1])
+            main = f"{causes[0][0]} x{causes[0][1]} ({where[0][0]})" if causes else "-"
+            print(f"  {kind + ' L' + lvl:10s} {_fmt(j['approach_speed'], '6.2f')} {_fmt(j['peak_over_top'], '6.3f')} "
+                  f"{_fmt(None if j['flight_rate'] is None else 100 * j['flight_rate'], '5.0f')} "
+                  f"{_fmt(j['flight_max_s'], '6.3f')} {_fmt(j['takeoff_front_m'], '6.3f')} "
+                  f"{_fmt(j['takeoff_hind_m'], '6.3f')} {_fmt(j['edge_touchdowns'], '5.2f')} "
+                  f"{_fmt(j['riser_hits'], '5.2f')}  {main}")
 
 
 def main():

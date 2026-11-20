@@ -4,7 +4,7 @@ Read this first if you are picking up Phase 5. Background: [phase5_terrain.md](p
 
 ## 0. Current state (13 November, read first)
 
-**Next work: the jump plan, Phase-5.1 to Phase-5.10, is in §19.** **Summary of all Phase 5 problems and fixes: [phase5_challenges.md](phase5_challenges.md).** Current best policy: `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` (§18), not yet confirmed on seeds 40000+. The numbered list below is the 12 November state.
+**Next work: the jump plan, Phase-5.1 to Phase-5.10, is in §19; Phase-5.1 jump metrics are in §21 (commands: `run_guide.md` §8).** **Summary of all Phase 5 problems and fixes: [phase5_challenges.md](phase5_challenges.md).** Current best policy: `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` (§18), not yet confirmed on seeds 40000+. The numbered list below is the 12 November state.
 
 1. **Simulator fix (§12).** Before 12 November, MuJoCo dropped contacts with raised steps and hurdles because its static bounding-volume tree went stale when the terrain boxes moved; feet sank into obstacles. `ObstacleTerrain` now disables the midphase. The 2 mm runway/landing seam at x = 2.5 m, where rear feet wedged, is also removed. **Every Phase 5 number from before this fix (§3–§11, Gate 4 included) was measured in the faulty simulation.** Gate 4 must be re-confirmed, and the baselines re-run, in the fixed simulation.
 2. **Gait generator (§12).** `--swing_per_leg` gives each leg its own obstacle lift with a lift-then-reach swing. It raised ckpt_300's L3 crossing without retraining.
@@ -730,3 +730,34 @@ The plan takes ideas from Extreme Parkour (Cheng et al., 2023) and from the `int
 - The Gate 4 checkpoint in the fixed simulator reaches 0.30 hurdle crossing at L0/3/6/9, against 0.48 measured before the fix.
 
 Plots and comparison videos: `media/presentation/README.md`.
+
+## 21. Phase-5.1: jump metrics (20 November)
+
+**Code.** `jump_metrics.py` (evaluation only; nothing in `a1_parkour_mujoco/` changed) and its use in `eval_terrain.py`. Tests: `test_jump_metrics.py` (unit tests on synthetic step sequences, plus simulator checks of contact, flight and riser detection).
+
+**Definitions.** Edges come from the `ObstacleTerrain` geometry: hurdle front and back faces (x = 2.4 and 2.6 m), the step edge (2.5 m), and both gap lips.
+- **Approach speed:** mean forward base velocity while the base is 0.75–0.25 m before the first edge, which is about the last 0.5 m before the front feet reach it. It is also measured on flat, at the same x, as a control.
+- **Peak over top:** maximum base height minus the obstacle top (hurdle or step height; 0 for gaps), while the base is within 0.3 m of the obstacle.
+- **Flight:** the longest and the total stretch with no robot-terrain contact in that window. A flight counts for `fly%` only if it lasts at least 40 ms (two policy steps). Shorter stretches are contact flicker.
+- **Take-off distance:** for each foot, the edge x minus its last contact x before it passes the first edge, averaged per front and per hind pair.
+- **Edge touchdowns:** contact onsets within 5 cm (along x) of any edge. Onsets need at least two steps without contact first, so flicker is not double-counted.
+- **Riser hits:** debounced onsets of contacts whose normal has |n_z| < 0.5: risers, hurdle sides, gap walls, and box corners.
+- **Failure point:** `approach` / `obstacle` / `landing` / `after`, from the furthest base x. The cause is the first match of `gap_fall` (a foot or the base below the running surface in the trench), `riser_hit`, `edge_slip` (any edge touchdown), else the terminal (`fall`, `timeout`, `heading`).
+
+**Smoke run** (best checkpoint, seeds 30000+, 4 episodes per cell; indicative only):
+
+| cell | v_app | peak | fly% | to_F | to_H | edge | riser | main failure |
+|---|---|---|---|---|---|---|---|---|
+| hurdle L3 | 0.52 | 0.197 | 0 | 0.141 | 0.085 | 8.0 | 15.8 | riser_hit (landing) |
+| hurdle L9 | 0.44 | 0.204 | 100 | 0.140 | 0.052 | 18.0 | 16.0 | riser_hit (obstacle) |
+| step L9 | 0.42 | 0.201 | 50 | 0.095 | 0.026 | 8.3 | 7.3 | riser_hit (obstacle) |
+| gap L6 | 0.17 | 0.246 | 75 | 0.097 | 0.129 | 4.5 | 4.0 | gap_fall (obstacle) |
+
+These numbers already confirm what §19 predicts:
+- **The robot slows down at obstacles.** Approach speed falls from 0.57 m/s on flat to 0.42–0.44 at hurdle and step L9, and to 0.11–0.17 at gap L6–L9.
+- **There are no real jumps.** The base never rises more than about 0.25 m above the obstacle top, so the policy steps over rather than jumping.
+- **Hind feet take off very close to the edge** (3–9 cm) and hit the riser.
+
+Edge and riser counts are high in episodes that get stuck at the obstacle, because the robot keeps stepping into it. Compare them between policies, not as absolute values.
+
+**Next.** Run `run_guide.md` §8.1 steps 2–4 to build the confirmed reference table. Then move to Phase-5.2 (privileged critic).

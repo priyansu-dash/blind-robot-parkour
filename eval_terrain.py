@@ -52,7 +52,7 @@ def evaluate_job(job):
     from a1_parkour_mujoco.env import A1FlatEnv
     from a1_parkour_mujoco.policy import ActorCritic
     from a1_parkour_mujoco.terrain import obstacle_size
-    ckpt, cfg = _load(job["checkpoint"], job["cmd_range"])
+    ckpt, cfg = _load(job["checkpoint"], job["cmd_range"], train_cmd=job.get("level_cmd", False))
     t = cfg.terrain
     t.enabled = True
     t.fixed_type = job["type"]
@@ -191,13 +191,16 @@ def main():
                     help="override: evaluate with the per-leg lift-then-reach swing (implies swing_boost)")
     ap.add_argument("--front_brace", type=float, default=None,
                     help="override terrain.front_brace [rad] (with --swing_per_leg)")
+    ap.add_argument("--level_cmd", action="store_true",
+                    help="keep the checkpoint's level-tied obstacle commands (training --level_cmd); "
+                         "default: every level uses --cmd_range")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     if (args.seed_base >= FINAL_TEST_SEED_BASE) != args.final_test:
         raise SystemExit("Seeds >= 50000 are reserved: use them only together with --final_test")
     cmd_range = sorted(args.cmd_range)
     suffix = f"@cmd{cmd_range[0]:g}-{cmd_range[1]:g}" + ("+perleg" if args.swing_per_leg else "") + (
-        f"+brace{args.front_brace:g}" if args.front_brace is not None else "")
+        f"+brace{args.front_brace:g}" if args.front_brace is not None else "") + ("+lvlcmd" if args.level_cmd else "")
 
     ckpts = list(args.checkpoints)
     for pattern in args.runs:
@@ -214,7 +217,7 @@ def main():
             [(args.cpg_reference, True, "zero_residual_cpg")] if args.cpg_reference else []):
         for kind in args.types:
             for lvl in (args.levels if kind != "flat" else [0]):
-                jobs.append(dict(checkpoint=ck, label=label + suffix, type=kind, level=lvl, cpg=cpg, swing_per_leg=args.swing_per_leg, front_brace=args.front_brace,
+                jobs.append(dict(checkpoint=ck, label=label + suffix, type=kind, level=lvl, cpg=cpg, swing_per_leg=args.swing_per_leg, front_brace=args.front_brace, level_cmd=args.level_cmd,
                                  episodes=args.episodes, seed_base=args.seed_base, cmd_range=cmd_range))
     os.makedirs(args.out, exist_ok=True)
     print(f"{len(ckpts) + bool(args.cpg_reference)} policies x {len(jobs) // max(1, len(ckpts) + bool(args.cpg_reference))} "

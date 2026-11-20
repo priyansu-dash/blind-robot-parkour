@@ -117,6 +117,17 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--privileged_critic", action="store_true",
                    help="Segment A: the critic also sees training-only state (terrain, edge distances, true "
                         "velocity, contacts, randomization); a warm-start critic is widened with zero columns")
+    p.add_argument("--level_cmd", type=float, default=None, metavar="TOP",
+                   help="Segment B: obstacle-episode command range rises with level, up to TOP m/s at the "
+                        "top level (e.g. 1.5; lower end rises half as much)")
+    p.add_argument("--sprint", type=float, nargs=2, default=None, metavar=("FRAC", "TOP"),
+                   help="Segment B: fraction FRAC of flat episodes draw commands from [cmd_hi, TOP]")
+    p.add_argument("--speed_gate", type=float, nargs=4, default=None, metavar=("START", "STEP", "RATIO", "EPISODES"),
+                   help="Segment B: cap the extended commands at START m/s; raise by STEP when the last "
+                        "EPISODES sprint episodes track at least RATIO of their command (needs --sprint)")
+    p.add_argument("--posture_residual_scope", choices=("all", "obstacle"), default=None,
+                   help="Segment B: apply the posture residual penalty in all episodes (default) or only "
+                        "in obstacle episodes")
     p.add_argument("--no_stall_terminate", action="store_true",
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
@@ -236,6 +247,26 @@ def train(args: argparse.Namespace):
         raise SystemExit("--terrain_reward requires --terrain")
     if args.privileged_critic:
         env_cfg.obs.privileged_critic = True
+    if args.level_cmd is not None:
+        if not args.terrain or args.level_cmd <= env_cfg.command.lin_vel_x_range[1]:
+            raise SystemExit("--level_cmd needs --terrain and TOP above the command maximum")
+        env_cfg.command.level_top = float(args.level_cmd)
+    if args.sprint is not None:
+        frac, top = args.sprint
+        if not 0 < frac < 1 or top <= env_cfg.command.lin_vel_x_range[1]:
+            raise SystemExit("--sprint needs 0 < FRAC < 1 and TOP above the command maximum")
+        env_cfg.command.sprint_frac, env_cfg.command.sprint_top = float(frac), float(top)
+    if args.speed_gate is not None:
+        if args.sprint is None:
+            raise SystemExit("--speed_gate needs --sprint (the tracking test runs on sprint episodes)")
+        start, step, ratio, episodes = args.speed_gate
+        if start <= env_cfg.command.lin_vel_x_range[1] or step <= 0 or not 0 < ratio <= 1 or episodes < 1:
+            raise SystemExit("--speed_gate needs START above the command maximum, STEP > 0, 0 < RATIO <= 1")
+        c = env_cfg.command
+        c.speed_gate_start, c.speed_gate_step = float(start), float(step)
+        c.speed_gate_ratio, c.speed_gate_episodes = float(ratio), int(episodes)
+    if args.posture_residual_scope is not None:
+        env_cfg.terrain.posture_residual_scope = args.posture_residual_scope
     if args.height_scan:
         env_cfg.height_scan.enabled = True
         env_cfg.height_scan.update_every = args.height_scan_update_every

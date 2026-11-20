@@ -374,6 +374,7 @@ class A1FlatEnv:
         self._push_countdown = int(self.cfg.domain_rand.push_interval_s / self.policy_dt)
         self._command_countdown = int(self.cfg.command.resampling_time / self.policy_dt)
 
+        self._set_episode_command_range()
         self._resample_command()
         if self._height_scanner is not None:
             self._height_scanner.reset()
@@ -502,6 +503,10 @@ class A1FlatEnv:
         if self.cfg.waypoint.enabled:
             fwd_vel = float(np.dot(lin_vel_world[:2], transition_direction))
 
+        if getattr(self, "_ep_sprint", False):
+            # Sprint tracking test (runner speed gate): mean of min(v, cmd) / cmd over the episode.
+            self._track_sum += min(fwd_vel, transition_cmd) / max(transition_cmd, 1e-6)
+            self._track_n += 1
         info = {
             "reward_breakdown": rew_dict,
             "success": success,
@@ -521,6 +526,8 @@ class A1FlatEnv:
         }
         if self._terrain is not None:
             info.update(self._terrain.info())
+        if done and getattr(self, "_ep_sprint", False):
+            info["sprint_track_ratio"] = self._track_sum / max(1, self._track_n)
 
         return obs, float(reward), bool(done), info
 
@@ -891,8 +898,9 @@ class A1FlatEnv:
             posture["posture_roll"] = float(tc.posture_roll) * roll * roll * dt
             if not in_zone:
                 orient_scale *= float(tc.posture_orientation_scale)
-                posture["posture_residual"] = (float(tc.posture_residual)
-                                               * float(np.mean(np.square(action))) * dt)
+                if getattr(tc, "posture_residual_scope", "all") == "all" or self._terrain.kind != "flat":
+                    posture["posture_residual"] = (float(tc.posture_residual)
+                                                   * float(np.mean(np.square(action))) * dt)
             # Posture v2 (weights 0 unless --posture_v2).
             if tc.posture_hip:
                 hip_dev = dof_pos[:4] - self._default_dof_pos[:4]
@@ -1075,8 +1083,37 @@ class A1FlatEnv:
         self.data.qvel[0] += np.random.uniform(-max_vel, max_vel)
         self.data.qvel[1] += np.random.uniform(-max_vel, max_vel)
 
+    def _set_episode_command_range(self):
+        """Segment B: per-episode command range (level-tied for obstacles, sprint for flat).
+        Leaves the range unset (the configured one is used) when both options are off, and draws
+        random numbers only when sprint episodes are enabled."""
+        c = self.cfg.command
+        self._ep_cmd_range = None
+        self._ep_sprint = False
+        self._track_sum, self._track_n = 0.0, 0
+        level_top = float(getattr(c, "level_top", 0.0))
+        sprint_frac = float(getattr(c, "sprint_frac", 0.0))
+        if level_top <= 0.0 and sprint_frac <= 0.0:
+            return
+        lo0, hi0 = c.lin_vel_x_range
+        t = self._terrain
+        lo, hi = lo0, hi0
+        if t is not None and t.kind != "flat":
+            if level_top > 0.0:
+                f = t.level / max(1, t.cfg.num_levels - 1)
+                lo, hi = lo0 + 0.5 * f * (level_top - hi0), hi0 + f * (level_top - hi0)
+        elif sprint_frac > 0.0 and np.random.uniform() < sprint_frac:
+            lo, hi = hi0, float(c.sprint_top)
+            self._ep_sprint = True
+        cap = float(self._runtime.get("speed_cap", 0.0))
+        if cap > 0.0:
+            hi = min(hi, max(cap, hi0))
+            lo = min(lo, hi)
+        self._ep_cmd_range = (float(lo), float(hi))
+
     def _resample_command(self):
-        lo, hi = self.cfg.command.lin_vel_x_range
+        rng = getattr(self, "_ep_cmd_range", None)
+        lo, hi = rng if rng is not None else self.cfg.command.lin_vel_x_range
         self._cmd_vel_x = np.random.uniform(lo, hi)
 
     def set_route_level(self, level: float):

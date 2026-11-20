@@ -127,6 +127,20 @@ class CommandConfig:
     """Velocity commands."""
     lin_vel_x_range: Tuple[float, float] = (0.4, 0.8)   # [m/s] Initial dynamic range for curriculum start
     resampling_time: float = 6.0                        # [s]
+    # Segment B (run-up speed); all off by default. With lin_vel_x_range = (lo, hi):
+    # level_top > 0: obstacle episodes at level l (fraction f = l / (levels - 1)) draw commands from
+    #   [lo + f (level_top - hi) / 2, hi + f (level_top - hi)], e.g. 0.5-0.8 at L0 to 0.85-1.5 at L9.
+    level_top: float = 0.0
+    # sprint_frac > 0: that fraction of flat episodes draws commands from [hi, sprint_top].
+    sprint_frac: float = 0.0
+    sprint_top: float = 0.0
+    # speed_gate_start > 0: both extensions are capped at a speed that starts here and rises by
+    # speed_gate_step whenever the last speed_gate_episodes sprint episodes tracked their command to
+    # at least speed_gate_ratio (mean of min(v, cmd) / cmd). Runner-side; see runner.py.
+    speed_gate_start: float = 0.0
+    speed_gate_step: float = 0.1
+    speed_gate_ratio: float = 0.85
+    speed_gate_episodes: int = 100
 
 
 @dataclass
@@ -350,6 +364,9 @@ class TerrainConfig:
     posture_reward: bool = False
     posture_orientation_scale: float = 5.0      # x reward.orientation outside the zone
     posture_residual: float = -0.1              # per second, x mean(action^2) outside the zone
+    # Segment B: "all" (default) applies posture_residual in every episode outside the zone;
+    # "obstacle" only in obstacle episodes, so flat episodes may use the residual freely for speed.
+    posture_residual_scope: str = "all"
     posture_roll: float = -10.0                 # per second, x roll^2 [rad^2] everywhere
     posture_unclipped: bool = True              # posture terms are added after the >= 0 clip
     # Posture v2 terms (all 0 = off; set together by train.py --posture_v2). Per second.

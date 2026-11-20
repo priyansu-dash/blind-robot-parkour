@@ -140,6 +140,13 @@ class OnPolicyRunner:
         if self.env_cfg.waypoint.enabled and self.route_cfg.enabled:
             self.env.set_route_level(self.route_level)
 
+        # Segment B: speed cap raised by a sprint tracking test.
+        cc = self.env_cfg.command
+        self.speed_gate_on = float(getattr(cc, "speed_gate_start", 0.0)) > 0.0
+        self.speed_cap = float(cc.speed_gate_start) if self.speed_gate_on else 0.0
+        self.speed_cap_max = max(float(getattr(cc, "level_top", 0.0)), float(getattr(cc, "sprint_top", 0.0)))
+        self.sprint_ratios: list = []
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -265,6 +272,9 @@ class OnPolicyRunner:
                         ep_outcomes_completed.append(outcome)
                         ep_outcomes_since_route_change.append(outcome)
                         ep_waypoints_completed.append(info.get('waypoints_reached', 0))
+                        if 'sprint_track_ratio' in info:
+                            self.sprint_ratios.append(float(info['sprint_track_ratio']))
+                            self.sprint_ratios = self.sprint_ratios[-1000:]
                         if 'terrain_type' in info:
                             ep_terrain_completed.append((info['terrain_type'], int(info['terrain_level']),
                                                          bool(info['terrain_crossed'])))
@@ -280,6 +290,7 @@ class OnPolicyRunner:
             self.actor_critic.train()
             loss_info = self.ppo.update()
             self._apply_std_cap(self.route_updates + 1)
+            self._update_speed_gate(iteration)
 
             # ── Curriculum update (Path 1) ───────────────────────────
             mean_tracking_rew = (
@@ -387,6 +398,11 @@ class OnPolicyRunner:
                     log_row[f'terrain_{kind}_level'] = round(float(np.mean([r[1] for r in rows])), 2) if rows else None
                     log_row[f'terrain_{kind}_cross_rate'] = round(float(np.mean([r[2] for r in rows])), 3) if rows else None
 
+            if self.speed_gate_on or getattr(self.env_cfg.command, "sprint_frac", 0.0) > 0:
+                log_row['speed_cap'] = self.speed_cap
+                log_row['sprint_track_ratio'] = (round(float(np.mean(self.sprint_ratios[-100:])), 4)
+                                                 if self.sprint_ratios else None)
+
             self._write_csv(log_row)
 
             if iteration % 10 == 0:
@@ -437,6 +453,7 @@ class OnPolicyRunner:
             "current_vel_max": self.current_vel_max,
             "route_level":     self.route_level,
             "route_updates":   self.route_updates,
+            "speed_cap":       self.speed_cap,
             "rng_state": {
                 # Plain Python types so torch.load(weights_only=True) still works.
                 "numpy": [v.tolist() if isinstance(v, np.ndarray) else v for v in np.random.get_state()],
@@ -467,6 +484,9 @@ class OnPolicyRunner:
             self.route_level = float(ckpt["route_level"])
             self.env.set_route_level(self.route_level)
             print(f"  [OK] Restored route-curriculum level {self.route_level:.2f}")
+        if self.speed_gate_on and "speed_cap" in ckpt:
+            self.speed_cap = float(ckpt["speed_cap"])
+            print(f"  [OK] Restored speed cap {self.speed_cap:.2f} m/s")
         if "rng_state" in ckpt:
             name, keys, pos, has_gauss, cached = ckpt["rng_state"]["numpy"]
             np.random.set_state((name, np.asarray(keys, dtype=np.uint32), pos, has_gauss, cached))
@@ -495,7 +515,24 @@ class OnPolicyRunner:
 
     def runtime_values(self) -> dict:
         """Trainer-side values pushed to the environments before every rollout (segments B-D)."""
-        return {}
+        values = {}
+        if self.speed_gate_on:
+            values["speed_cap"] = self.speed_cap
+        return values
+
+    def _update_speed_gate(self, iteration: int):
+        """Raise the speed cap once the last N sprint episodes tracked their command well enough."""
+        cc = self.env_cfg.command
+        n = int(cc.speed_gate_episodes)
+        if not self.speed_gate_on or len(self.sprint_ratios) < n or self.speed_cap >= self.speed_cap_max:
+            return
+        ratio = float(np.mean(self.sprint_ratios[-n:]))
+        if ratio >= float(cc.speed_gate_ratio):
+            old = self.speed_cap
+            self.speed_cap = round(min(self.speed_cap_max, self.speed_cap + float(cc.speed_gate_step)), 3)
+            self.sprint_ratios = []
+            print(f"\n>>> [SPEED GATE @ iter {iteration}] sprint tracking {ratio:.2f} -> "
+                  f"speed cap {old:.2f} -> {self.speed_cap:.2f} m/s\n")
 
     def _push_runtime(self):
         values = self.runtime_values()

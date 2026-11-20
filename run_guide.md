@@ -748,3 +748,41 @@ python viz_height_scan.py --course hurdle --level 6 --checkpoint logs/a1_A1_priv
 ```
 
 After training, tell me. I run selection (seeds 30000+), confirmation with jump metrics (40000+) and the flat route suite, and pick the A winner. That winner is the warm start and control for segment B.
+
+### 8.3 Segment B: run-up speed and the flat-route regression
+
+**Measured first, without training** (`logs/terrain_validation/speedcheck_cmd*`, flat course, constant command, 20 episodes): the best policy reaches 1.03 m/s at a 1.0 command and 1.25 m/s at 1.5, with flat success 1.00 at both. So the gait can go fast; the policy just under-tracks low commands (0.56 m/s at 0.65). No new gait actions are needed. Speed alone costs hurdle L6 success (0.90 → 0.60 at 1.0 m/s, through riser hits), so speed has to come together with the take-off work (segments C and D).
+
+New flags (all off by default; old checkpoints replay bit-identically, checked on 80 reference episodes):
+
+| flag | effect |
+|---|---|
+| `--level_cmd 1.5` | obstacle episodes: command range rises with level, from 0.5–0.8 at L0 to 0.85–1.5 at L9 |
+| `--sprint 0.2 1.5` | 20 % of flat episodes draw commands from 0.8–1.5 |
+| `--speed_gate 1.0 0.1 0.85 100` | the extended commands are capped at 1.0 m/s; the cap rises by 0.1 each time the last 100 sprint episodes track at least 85 % of their command. Logged as `speed_cap` and `sprint_track_ratio`, and saved for `--resume` |
+| `--posture_residual_scope obstacle` | the posture residual penalty no longer applies in flat episodes |
+
+Evaluators ignore all four by default, so every policy is still scored at `--cmd_range` (0.5–0.8). `eval_terrain.py --level_cmd` scores obstacles with the checkpoint's level-tied commands instead (label suffix `+lvlcmd`). `viz_height_scan.py --cmd_vel V` holds the command constant.
+
+**Train.** `A_WIN` is the segment-A winner I report, and `A_FLAG` is `--privileged_critic` if the critic arm won (empty otherwise). Six runs, one after another, about 17 min each:
+```bash
+A_WIN=<A winner checkpoint>
+A_FLAG="--privileged_critic"          # or "" if the baseline arm won
+B_COMMON="${A_COMMON/--init_from $BEST/--init_from $A_WIN} $A_FLAG"
+SPEED="--level_cmd 1.5 --sprint 0.2 1.5 --speed_gate 1.0 0.1 0.85 100"
+for s in 42 43; do
+  python train.py $B_COMMON --seed $s --experiment a1_B0_ctrl_s$s
+  python train.py $B_COMMON $SPEED --seed $s --experiment a1_B1_speed_s$s
+  python train.py $B_COMMON $SPEED --posture_residual_scope obstacle --seed $s --experiment a1_B2_speedfree_s$s
+done
+```
+In `training_log.csv`, `speed_cap` should climb from 1.0 toward 1.5 in B1 and B2, and `sprint_track_ratio` shows the tracking.
+
+**Watch** (window): the same hurdle at the standard command and at speed:
+```bash
+python viz_height_scan.py --course hurdle --level 6 --checkpoint <B checkpoint> --cmd_vel 0.65
+python viz_height_scan.py --course hurdle --level 6 --checkpoint <B checkpoint> --cmd_vel 1.2
+python viz_height_scan.py --course gap --level 5 --checkpoint <B checkpoint> --cmd_vel 1.3
+```
+
+After training I run selection, confirmation (at the standard commands and with `--level_cmd`) and the flat route suite. The B winner must restore the flat route suite (≥ 0.95) and raise approach speed without losing obstacle success.

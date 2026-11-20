@@ -1,0 +1,178 @@
+"""Segment B: level-tied commands, sprint episodes, speed gate, posture residual scope."""
+import glob
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+import torch
+
+from a1_parkour_mujoco.config import A1EnvConfig
+from a1_parkour_mujoco.env import A1FlatEnv
+from a1_parkour_mujoco.runner import OnPolicyRunner
+
+BEST = "logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt"
+
+
+def make_env(kind="flat", level=0, **command):
+    cfg = A1EnvConfig()
+    cfg.waypoint.enabled = True
+    cfg.terrain.enabled = True
+    cfg.terrain.fixed_type, cfg.terrain.fixed_level = kind, level
+    cfg.command.lin_vel_x_range = (0.5, 0.8)
+    for k, v in command.items():
+        setattr(cfg.command, k, v)
+    return A1FlatEnv(cfg)
+
+
+class TestCommandRanges(unittest.TestCase):
+    def test_off_draws_nothing_extra(self):
+        env = make_env("hurdle", 9)
+        np.random.seed(0)
+        before = np.random.get_state()[2]
+        env._set_episode_command_range()
+        self.assertEqual(np.random.get_state()[2], before)
+        self.assertIsNone(env._ep_cmd_range)
+        for _ in range(20):
+            env.reset()
+            self.assertTrue(0.5 <= env._cmd_vel_x <= 0.8)
+
+    def test_level_tied(self):
+        env = make_env("hurdle", 9, level_top=1.5)
+        env.reset()
+        self.assertEqual(env._ep_cmd_range, (0.85, 1.5))
+        env = make_env("hurdle", 0, level_top=1.5)
+        env.reset()
+        self.assertEqual(env._ep_cmd_range, (0.5, 0.8))
+        env = make_env("flat", 0, level_top=1.5)          # flat episodes keep the base range
+        env.reset()
+        self.assertEqual(env._ep_cmd_range, (0.5, 0.8))
+        for _ in range(30):                                # mid-episode resampling keeps the range
+            env = make_env("step", 9, level_top=1.5)
+            env.reset()
+            env._resample_command()
+            self.assertTrue(0.85 <= env._cmd_vel_x <= 1.5)
+
+    def test_sprint_and_ratio(self):
+        env = make_env("flat", 0, sprint_frac=1.0, sprint_top=1.5)
+        np.random.seed(1)
+        env.reset()
+        self.assertTrue(env._ep_sprint)
+        self.assertEqual(env._ep_cmd_range, (0.8, 1.5))
+        info, done = {}, False
+        for _ in range(env.max_steps):
+            _, _, done, info = env.step(np.zeros(12))
+            if done:
+                break
+        self.assertIn("sprint_track_ratio", info)
+        self.assertTrue(0.0 <= info["sprint_track_ratio"] <= 1.0)
+        env = make_env("hurdle", 3, sprint_frac=1.0, sprint_top=1.5)   # obstacle episodes never sprint
+        env.reset()
+        self.assertFalse(env._ep_sprint)
+
+    def test_speed_cap(self):
+        env = make_env("hurdle", 9, level_top=1.5)
+        env.set_runtime(speed_cap=1.0)
+        env.reset()
+        self.assertEqual(env._ep_cmd_range, (0.85, 1.0))
+        env.set_runtime(speed_cap=0.6)            # never below the base maximum
+        env.reset()
+        self.assertEqual(env._ep_cmd_range[1], 0.8)
+
+
+class TestPostureScope(unittest.TestCase):
+    def residual_terms(self, kind, scope):
+        cfg = A1EnvConfig()
+        cfg.waypoint.enabled = True
+        cfg.terrain.enabled = True
+        cfg.terrain.fixed_type, cfg.terrain.fixed_level = kind, 0
+        cfg.terrain.posture_reward = True
+        cfg.terrain.posture_residual_scope = scope
+        env = A1FlatEnv(cfg)
+        np.random.seed(0)
+        env.reset()
+        _, _, _, info = env.step(np.full(12, 0.5))
+        return "posture_residual" in info["reward_breakdown"]
+
+    def test_scope(self):
+        self.assertTrue(self.residual_terms("flat", "all"))
+        self.assertFalse(self.residual_terms("flat", "obstacle"))
+        self.assertTrue(self.residual_terms("hurdle", "obstacle"))   # base at x=0, outside the zone
+
+
+class TestSpeedGate(unittest.TestCase):
+    def runner(self):
+        r = OnPolicyRunner.__new__(OnPolicyRunner)
+        r.env_cfg = A1EnvConfig()
+        c = r.env_cfg.command
+        c.speed_gate_start, c.speed_gate_step, c.speed_gate_ratio, c.speed_gate_episodes = 1.0, 0.1, 0.85, 10
+        r.speed_gate_on, r.speed_cap, r.speed_cap_max, r.sprint_ratios = True, 1.0, 1.5, []
+        return r
+
+    def test_raise_only_after_enough_good_episodes(self):
+        r = self.runner()
+        r.sprint_ratios = [0.9] * 9
+        r._update_speed_gate(0)
+        self.assertEqual(r.speed_cap, 1.0)
+        r.sprint_ratios.append(0.9)
+        r._update_speed_gate(1)
+        self.assertEqual(r.speed_cap, 1.1)
+        self.assertEqual(r.sprint_ratios, [])
+        r.sprint_ratios = [0.7] * 10
+        r._update_speed_gate(2)
+        self.assertEqual(r.speed_cap, 1.1)
+        self.assertEqual(r.runtime_values(), {"speed_cap": 1.1})
+
+    def test_capped_at_top(self):
+        r = self.runner()
+        r.speed_cap = 1.45
+        r.sprint_ratios = [1.0] * 10
+        r._update_speed_gate(0)
+        self.assertEqual(r.speed_cap, 1.5)
+
+
+class TestEvaluationDefaults(unittest.TestCase):
+    @unittest.skipUnless(os.path.exists(BEST), "best checkpoint not available")
+    def test_load_turns_training_commands_off(self):
+        from eval_waypoint_iter2 import _load
+        import eval_waypoint_iter2
+        ck = torch.load(BEST, map_location="cpu", weights_only=False)
+        ck["env_config"]["command"].update(level_top=1.5, sprint_frac=0.2, sprint_top=1.5, speed_gate_start=1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "c.pt")
+            torch.save(ck, path)
+            _, cfg = _load(path, [0.5, 0.8])
+            self.assertEqual((cfg.command.level_top, cfg.command.sprint_frac, cfg.command.speed_gate_start), (0, 0, 0))
+            _, cfg = _load(path, [0.5, 0.8], train_cmd=True)
+            self.assertEqual((cfg.command.level_top, cfg.command.sprint_frac), (1.5, 0.0))
+
+
+@unittest.skipUnless(os.path.exists(BEST), "best checkpoint not available")
+class TestSmokeTraining(unittest.TestCase):
+    def test_train_with_speed_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = [sys.executable, "train.py", "--waypoints", "--random_routes", "--no_route_curriculum",
+                   "--route_level", "1.0", "--height_scan", "--terrain", "--terrain_reward",
+                   "--no_stall_terminate", "--swing_per_leg", "--stumble_calf", "--posture_reward",
+                   "--posture_v2", "--front_brace", "0.2", "--skill_obs", "--rear_lift_scale", "1.4",
+                   "--privileged_critic", "--level_cmd", "1.5", "--sprint", "0.2", "1.5",
+                   "--speed_gate", "1.0", "0.1", "0.85", "100", "--posture_residual_scope", "obstacle",
+                   "--init_from", BEST, "--max_iter", "2", "--num_envs", "4", "--num_workers", "2",
+                   "--cmd_range", "0.5", "0.8", "--seed", "1", "--experiment", "smoke", "--log_dir", tmp]
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            self.assertEqual(out.returncode, 0, out.stdout[-2000:] + out.stderr[-2000:])
+            path = sorted(glob.glob(os.path.join(tmp, "smoke", "*", "ckpt_000001.pt")))[0]
+            ck = torch.load(path, map_location="cpu", weights_only=False)
+            c = ck["env_config"]["command"]
+            self.assertEqual((c["level_top"], c["sprint_frac"], c["speed_gate_start"]), (1.5, 0.2, 1.0))
+            self.assertEqual(ck["speed_cap"], 1.0)
+            self.assertEqual(ck["env_config"]["terrain"]["posture_residual_scope"], "obstacle")
+            with open(glob.glob(os.path.join(tmp, "smoke", "*", "training_log.csv"))[0]) as f:
+                log = f.readline()
+            self.assertIn("speed_cap", log)
+
+
+if __name__ == "__main__":
+    unittest.main()

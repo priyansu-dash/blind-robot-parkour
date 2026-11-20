@@ -184,6 +184,11 @@ def make_env_and_policy(args):
         cfg.model_path = build_model_file(os.path.join(here, "assets", "a1", "a1.xml"), args.terrain)
         cfg.waypoint.points = ((2.0, 0.0), (4.0, 0.0), (6.0, 0.0))
     cfg.height_scan.enabled = True
+    cfg.command.sprint_frac = 0.0
+    cfg.command.speed_gate_start = 0.0
+    if getattr(args, "cmd_vel", None) is not None:
+        cfg.command.lin_vel_x_range = (args.cmd_vel, args.cmd_vel)
+        cfg.command.level_top = 0.0
     cfg.obs.add_noise = False
     cfg.domain_rand.push_robots = False
     cfg.domain_rand.randomize_friction = False
@@ -239,6 +244,7 @@ def main():
     ap.add_argument("--duration", type=float, default=12.0, help="seconds of simulated time")
     ap.add_argument("--fps", type=int, default=25)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--cmd_vel", type=float, default=None, help="hold the speed command at this value [m/s]")
     args = ap.parse_args()
 
     import mujoco

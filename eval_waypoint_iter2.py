@@ -76,7 +76,7 @@ def wilson(k, n):
     return [c - r, c + r]
 
 
-def _load(path, cmd_range=None, noise_push=False):
+def _load(path, cmd_range=None, noise_push=False, train_cmd=False):
     """Restore a checkpoint's env config and apply the evaluation specification.
 
     The commanded speed range comes from the evaluation, never from the checkpoint: a policy
@@ -90,6 +90,12 @@ def _load(path, cmd_range=None, noise_push=False):
     cfg.waypoint.route.enabled = False      # fixed validation courses only
     cfg.terrain.enabled = False             # the route suite is flat ground; eval_terrain.py covers obstacles
     cfg.command.lin_vel_x_range = tuple(cmd_range) if cmd_range else STANDARD_CMD_RANGE
+    # Segment B training-only command extensions are off in evaluation unless train_cmd keeps the
+    # level-tied obstacle commands (eval_terrain.py --level_cmd). Sprint episodes are always off.
+    if not train_cmd:
+        cfg.command.level_top = 0.0
+    cfg.command.sprint_frac = 0.0
+    cfg.command.speed_gate_start = 0.0
     cfg.obs.add_noise = bool(noise_push)
     cfg.domain_rand.push_robots = bool(noise_push)
     return ckpt, cfg

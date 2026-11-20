@@ -22,6 +22,7 @@ Examples:
   python viz_height_scan.py --terrain mixed --record scan.mp4 --duration 15    # offscreen MP4
   python viz_height_scan.py --terrain step --static --x 1.0 --png scan.png     # still frame
   python viz_height_scan.py --course hurdle --level 5 --checkpoint <ckpt.pt>   # Phase 5 obstacle
+  python viz_height_scan.py --course mixed --level 5 --checkpoint <ckpt.pt>    # hurdle, step, gap in turn
 A 47-input checkpoint is widened with zero scan weights, so it behaves exactly as trained.
 """
 import argparse
@@ -35,6 +36,7 @@ import numpy as np
 import torch
 
 TERRAIN_COLOR = "0.62 0.52 0.40 1"
+MIXED_SEQUENCE = ("hurdle", "step", "gap")
 
 
 def _box(name, x, y, z, sx, sy, sz, euler=None):
@@ -167,7 +169,8 @@ def make_env_and_policy(args):
         # Phase 5 training terrain at a fixed level (terrain.py), on its straight obstacle course.
         cfg.model_path = os.path.join(here, "assets", "a1", "a1.xml")
         cfg.terrain.enabled = True
-        cfg.terrain.fixed_type = args.course
+        # "mixed": hurdle, step and gap in turn, one obstacle per episode (see MIXED_SEQUENCE)
+        cfg.terrain.fixed_type = MIXED_SEQUENCE[0] if args.course == "mixed" else args.course
         cfg.terrain.fixed_level = args.level
         cfg.terrain.curriculum = False
         if args.swing_per_leg:
@@ -218,8 +221,9 @@ def act(env, policy, obs):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--terrain", choices=("flat", "step", "gap", "ramp", "mixed"), default="mixed")
-    ap.add_argument("--course", choices=("flat", "hurdle", "step", "gap"), default=None,
-                    help="Phase 5 training obstacle (overrides --terrain); size set by --level")
+    ap.add_argument("--course", choices=("flat", "hurdle", "step", "gap", "mixed"), default=None,
+                    help="Phase 5 training obstacle (overrides --terrain); size set by --level. "
+                         "'mixed' runs hurdle, step, gap in turn and repeats until --duration")
     ap.add_argument("--level", type=int, default=0,
                     help="obstacle level 0-9: hurdle 3-20 cm, step 2-20 cm, gap 5-40 cm")
     ap.add_argument("--checkpoint", default=None, help="policy to drive the robot (default: CPG gait)")
@@ -246,6 +250,10 @@ def main():
     print(f"terrain={(args.course + " level " + str(args.level)) if args.course else args.terrain}  obs_dim={env.observation_space_dim}  "
           f"driver={'checkpoint' if policy is not None else 'CPG gait'}  static={args.static}")
 
+    mixed = args.course == "mixed"
+    tally = {}
+    episode = [0]
+
     def advance():
         nonlocal obs
         if args.static:
@@ -254,7 +262,16 @@ def main():
         if done:
             outcome = ("success" if info["success"] else "fall" if info["fell"]
                        else "heading" if info["yaw_fail"] else "timeout")
-            print(f"episode ended: {outcome} after {env._episode_steps * env.policy_dt:.1f} s")
+            kind = env.cfg.terrain.fixed_type if args.course else args.terrain
+            print(f"episode ended ({kind}): {outcome} after {env._episode_steps * env.policy_dt:.1f} s")
+            if mixed:
+                ok, n = tally.get(kind, (0, 0))
+                tally[kind] = (ok + (outcome == "success"), n + 1)
+                print("  so far: " + ", ".join(f"{k} {a}/{b}" for k, (a, b) in tally.items()))
+                episode[0] += 1
+                env.cfg.terrain.fixed_type = MIXED_SEQUENCE[episode[0] % len(MIXED_SEQUENCE)]
+                obs = env.reset()
+                return False          # keep going on the next obstacle
         return done
 
     if args.record or args.png:

@@ -16,3 +16,6 @@ a1_waypoint_v1/
 media/*.mp4
 media/phase*.gif
 media/phase*.json
+
+# Presentation plots and videos (local only)
+media/presentation/

@@ -7,7 +7,7 @@ Run every command from the project root. The detailed results are in [documentat
 The system Python has no MuJoCo. Use the `drone_env` conda environment, which has MuJoCo 3.16 and torch:
 
 ```bash
-conda activate drone_env        # or call /home/pd-2407/miniconda3/envs/drone_env/bin/python directly
+conda activate drone_env        # or call the environment's python binary directly
 ```
 
 Checkpoints:
@@ -460,6 +460,7 @@ C=logs/a1_terrain_swing64_cap_s42/20261111_213205/ckpt_000300.pt
 python viz_height_scan.py --checkpoint $C --course step   --level 6 --swing_per_leg
 python viz_height_scan.py --checkpoint $C --course hurdle --level 6 --swing_per_leg
 python viz_height_scan.py --checkpoint $C --course gap    --level 6 --swing_per_leg
+python viz_height_scan.py --checkpoint $C --course mixed  --level 6 --swing_per_leg   # hurdle, step, gap in turn; prints a running tally
 ```
 
 **Quick score table** (12 episodes per cell, about 3 minutes):
@@ -603,3 +604,42 @@ python eval_terrain.py --runs "logs/a1_hind_L4_s*" --swing_per_leg --every 50 --
     --episodes 10 --workers 20 --cmd_range 0.5 0.8 --out logs/terrain_validation/hind_L4_select
 ```
 Result: best `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` (handoff §18, [phase5_challenges.md](documentation/phase5_challenges.md)).
+
+## Using all CPU cores: `--num_workers` (13 November)
+
+Without the flag, `train.py` steps every environment in the main process, one after another, so a run uses about one core and a larger `--num_envs` only makes each update slower. `--num_workers K` splits the environments over K worker processes (`num_envs / K` each). One message per worker per step carries the actions of its whole block. Worker k seeds its NumPy stream with `seed * 1000 + k`, so a run is reproducible for a given (seed, `num_envs`, `num_workers`), but it does not reproduce a `--num_workers 1` run. `--num_workers 1` (the default) is unchanged.
+
+Measured on this machine (28 cores), with the §7.5 hind-run flags:
+
+| setting | time per update | samples per update | samples/s | memory (PSS) |
+|---|---|---|---|---|
+| `--num_envs 64`, 1 process, `--torch_threads 2` | 3.5 s | 1 536 | 440 | ~1.4 GB |
+| `--num_envs 256 --num_workers 24 --torch_threads 4` | **3.0 s** | 6 144 | **2 050** | **~3.1 GB** |
+| `--num_envs 512 --num_workers 24` | ~6.5 s | 12 288 | ~1 900 | ~4.6 GB |
+
+- Each worker uses about 100 MB. The worker processes do not load PyTorch: `math_utils.py` imports it lazily, and the main script is not re-imported in the workers.
+- Simulation alone tops out at about 5 500 environment steps/s with 24–26 workers. Above that the cores are full, so 512 environments give no more samples per second.
+- More PyTorch threads made it slower: with 8 threads an update took 3.3 s, with 12 threads 4.2 s, because they compete with the workers. Keep `--torch_threads 4`.
+- Run **one** such run at a time. Two runs with 24 workers each oversubscribe the cores. For seeds in parallel, split the cores: for example 3 runs × `--num_envs 128 --num_workers 8 --torch_threads 1`.
+- PPO uses the same 4 mini-batches and 5 epochs, so a mini-batch is 1 536 samples at 256 environments. The warm-start checkpoints load unchanged.
+- Curriculum levels are kept per environment (one `ObstacleTerrain` each), so a level still moves at the same rate per update; more environments do not make the curriculum faster. What grows is the data per update: 4× the samples and 4× the obstacle attempts at each level, which is what helps a rare behaviour such as a jump get learned. Keep `--max_iter` and `--std_cap` as before; each update now takes about 3.0 s instead of 3.5 s.
+
+Example (the §7.5 run with 256 environments):
+```bash
+python train.py $COMMON --num_envs 256 --num_workers 24 --torch_threads 4 \
+  --terrain_initial_level 4 --seed 44 --experiment a1_hind_L4_n256_s44
+```
+`$COMMON` from §7.5 contains `--num_envs 64` and `--torch_threads 2`; the later values on the command line win in argparse, so the line above overrides them.
+
+## Presentation media (14 November)
+
+Side-by-side comparison videos and plots for Phases 3–5 are in `media/presentation/` (local; `media/` is not committed). Its `README.md` lists every clip and plot with the measured rates and the talking points.
+
+```bash
+python make_presentation_videos.py      # all comparison clips -> media/presentation/videos
+python make_presentation_plots.py       # all plots -> media/presentation/plots
+# a single clip: the same evaluation episode (same seed) for each policy, side by side
+python make_comparison_videos.py terrain --type step --level 6 --seed 40000 \
+    --checkpoints <before.pt> <after.pt> --labels "Before" "After" --out media/cmp.mp4
+```
+Both scripts read `logs/terrain_validation/presentation_compare` and `logs/waypoint_v2_validation/presentation_compare`; the commands that produce them are at the top of `media/presentation/README.md`.

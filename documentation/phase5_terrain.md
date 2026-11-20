@@ -26,7 +26,7 @@ The terrain and curriculum come from the team's `ppo` branch (`src/envs/quadrupe
 
 Implementation: `a1_parkour_mujoco/terrain.py` (geometry, level rule), `TerrainConfig` in `config.py`, and hooks in `env.py` that only run with `terrain.enabled`. The robot XML's floor plane is lowered to the pit depth, and runway, landing and hurdle boxes are added. Changing terrain only moves boxes, so MuJoCo's bounding volumes stay valid. An analytic `surface_height(x)` matches ray casts exactly at every level of every type (tested).
 
-**Not ported (reward and observation changes, for the reward session):** zero orientation penalty and halved vertical-velocity penalty past the approach, `feet_edge` (from level 4) and `feet_stumble` penalties, collision penalty without termination on trunk contact, gating the yaw reward by forward progress, the anti-stall termination (below 0.15 m/s for 1 s before the obstacle), the four-value trot clock, foot-contact observations, and their pit-depth fall rule (base below −0.15 m). The observation is unchanged (179 inputs with the scan), so Phase 4 checkpoints warm-start directly.
+**Not ported (reward and observation changes, deferred to the reward stage):** zero orientation penalty and halved vertical-velocity penalty past the approach, `feet_edge` (from level 4) and `feet_stumble` penalties, collision penalty without termination on trunk contact, gating the yaw reward by forward progress, the anti-stall termination (below 0.15 m/s for 1 s before the obstacle), the four-value trot clock, foot-contact observations, and their pit-depth fall rule (base below −0.15 m). The observation is unchanged (179 inputs with the scan), so Phase 4 checkpoints warm-start directly.
 
 ## 3. Changes needed for terrain to be correct
 

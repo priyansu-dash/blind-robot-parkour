@@ -5,9 +5,16 @@ Pure-NumPy / pure-PyTorch math helpers used throughout the project.
 Mirrors legged_gym/utils/math.py but without isaacgym dependencies.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import numpy as np
-import torch
-from torch import Tensor
+
+# PyTorch is imported inside the torch_* helpers only, so that simulation worker processes,
+# which use the NumPy helpers, do not load it.
+if TYPE_CHECKING:
+    from torch import Tensor
 
 
 # ---------------------------------------------------------------------------
@@ -80,6 +87,7 @@ def torch_euler_from_quat_wxyz(q: Tensor) -> tuple:
     Batch conversion: q has shape (..., 4) in (w,x,y,z) order.
     Returns (roll, pitch, yaw) each of shape (...,).
     """
+    import torch
     w, x, y, z = q[..., 0], q[..., 1], q[..., 2], q[..., 3]
     t0 = 2.0 * (w * x + y * z)
     t1 = 1.0 - 2.0 * (x * x + y * y)
@@ -106,6 +114,7 @@ def torch_quat_rotate_inverse(q: Tensor, v: Tensor) -> Tensor:
 
 def _torch_quat_apply(q: Tensor, v: Tensor) -> Tensor:
     """q ⊗ [0,v] ⊗ q*  (batch, efficient formula)."""
+    import torch
     qw = q[..., 0:1]
     qxyz = q[..., 1:]
     # Rodrigues-style formula: v' = v + 2*qw*(qxyz × v) + 2*(qxyz × (qxyz × v))

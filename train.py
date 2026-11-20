@@ -63,6 +63,9 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--init_from", type=str, default=None,
                    help="Warm start: load actor-critic weights only (fresh optimizer, iteration 0)")
     p.add_argument("--torch_threads", type=int, default=0, help="torch.set_num_threads (0 = default)")
+    p.add_argument("--num_workers", type=int, default=1,
+                   help="worker processes that step the environments (1 = all in the main process, "
+                        "unchanged behaviour). Each worker holds num_envs/num_workers environments.")
     p.add_argument("--cmd_range", type=float, nargs=2, default=None, metavar=("LO", "HI"),
                    help="Commanded speed range [m/s] (default 0.4 0.8). Also sets the route feasibility speed to LO.")
     p.add_argument("--std_cap", type=float, nargs=3, default=None, metavar=("START", "END", "ITERS"),
@@ -284,7 +287,8 @@ def train(args: argparse.Namespace):
     # Build vectorised environment
     # ------------------------------------------------------------------
     print(f"Creating {args.num_envs} parallel environments ...")
-    vec_env = VecA1FlatEnv(num_envs=args.num_envs, cfg=env_cfg)
+    vec_env = VecA1FlatEnv(num_envs=args.num_envs, cfg=env_cfg,
+                           num_workers=args.num_workers, seed=args.seed)
     print(f"  obs_dim    = {vec_env.obs_dim}")
     print(f"  action_dim = {vec_env.action_dim}")
 

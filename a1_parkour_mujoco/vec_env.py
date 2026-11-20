@@ -70,6 +70,53 @@ def _worker(conn, cfg: A1EnvConfig):
             raise ValueError(f"Unknown command: {cmd}")
 
 
+def _shard_worker(conn, cfg: A1EnvConfig, num_envs: int, seed: Optional[int]):
+    """
+    Worker process that owns a block of environments and steps them in turn.
+
+    One message carries the actions of the whole block, and one reply carries its results,
+    so the pipe cost is per worker, not per environment. The global NumPy stream of the
+    worker is seeded from (seed, worker index) by the parent, so runs are reproducible.
+
+    Protocol (command, data):
+        ("reset",  None)              -> send stacked obs (n, obs_dim)
+        ("step",   actions (n, a))    -> send (obs, rew, done, infos)
+        ("set_command_range", (lo, hi)), ("set_route_level", level) -> send True
+        ("close",  None)              -> exit
+    """
+    if seed is not None:
+        np.random.seed(seed)
+    envs = [A1FlatEnv(cfg=copy.deepcopy(cfg)) for _ in range(num_envs)]
+    while True:
+        cmd, data = conn.recv()
+        if cmd == "step":
+            obs_l, rew_l, done_l, info_l = [], [], [], []
+            for env, a in zip(envs, data):
+                obs, rew, done, info = env.step(a)
+                if done:
+                    info["terminal_observation"] = obs.copy()
+                    obs = env.reset()
+                obs_l.append(obs); rew_l.append(rew); done_l.append(done); info_l.append(info)
+            conn.send((np.stack(obs_l, axis=0), np.array(rew_l, dtype=np.float32),
+                       np.array(done_l, dtype=bool), info_l))
+        elif cmd == "reset":
+            conn.send(np.stack([env.reset() for env in envs], axis=0))
+        elif cmd == "set_command_range":
+            for env in envs:
+                env.set_command_range(data[0], data[1])
+            conn.send(True)
+        elif cmd == "set_route_level":
+            for env in envs:
+                env.set_route_level(data)
+            conn.send(True)
+        elif cmd == "close":
+            for env in envs:
+                env.close()
+            break
+        else:
+            raise ValueError(f"Unknown command: {cmd}")
+
+
 # ---------------------------------------------------------------------------
 # VecA1FlatEnv
 # ---------------------------------------------------------------------------
@@ -88,11 +135,19 @@ class VecA1FlatEnv:
         num_envs: int = 16,
         cfg: Optional[A1EnvConfig] = None,
         in_process: bool = True,
+        num_workers: int = 1,
+        seed: Optional[int] = None,
     ):
         import copy
         self.num_envs   = num_envs
         self.cfg        = cfg or A1EnvConfig()
-        self.in_process = in_process
+        self.num_workers = max(1, min(int(num_workers), num_envs))
+        # num_workers > 1: blocks of environments in worker processes ("sharded" mode).
+        self.sharded    = self.num_workers > 1
+        self.in_process = in_process and not self.sharded
+        if self.sharded:
+            self._start_shards(seed)
+            return
 
         if self.in_process:
             self.envs = [A1FlatEnv(cfg=copy.deepcopy(self.cfg)) for _ in range(num_envs)]
@@ -119,9 +174,72 @@ class VecA1FlatEnv:
                 p.start()
 
     # ------------------------------------------------------------------
+    # Sharded mode (num_workers > 1)
+
+    def _start_shards(self, seed: Optional[int]):
+        import os
+        probe = A1FlatEnv(cfg=self.cfg)
+        self.obs_dim    = probe.observation_space_dim
+        self.action_dim = probe.action_space_dim
+        probe.close()
+        del probe
+        base, extra = divmod(self.num_envs, self.num_workers)
+        sizes = [base + (1 if k < extra else 0) for k in range(self.num_workers)]
+        self._bounds = np.cumsum([0] + sizes)
+        # Single-threaded numerical libraries in each worker; the cores are shared by the workers.
+        thread_vars = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+        saved = {v: os.environ.get(v) for v in thread_vars}
+        for v in thread_vars:
+            os.environ[v] = "1"
+        # A spawned child re-imports the parent's main script (train.py imports PyTorch, about
+        # 300 MB per process). The worker target lives in this module, so the main script is not
+        # needed; it is hidden from the start-up data while the workers start.
+        import sys
+        import types
+        main_mod = sys.modules["__main__"]
+        sys.modules["__main__"] = types.ModuleType("__main__")
+        try:
+            ctx = mp.get_context("spawn")
+            self._parent_conns, self._processes = [], []
+            for k, n in enumerate(sizes):
+                pc, wc = Pipe()
+                wseed = None if seed is None else (int(seed) * 1000 + k) % (2**32)
+                proc = ctx.Process(target=_shard_worker, args=(wc, self.cfg, n, wseed), daemon=True)
+                proc.start()
+                self._parent_conns.append(pc)
+                self._processes.append(proc)
+        finally:
+            sys.modules["__main__"] = main_mod
+            for v, val in saved.items():
+                if val is None:
+                    os.environ.pop(v, None)
+                else:
+                    os.environ[v] = val
+
+    def _broadcast(self, cmd, data=None):
+        for pc in self._parent_conns:
+            pc.send((cmd, data))
+        return [pc.recv() for pc in self._parent_conns]
+
+    def _shard_step(self, actions):
+        actions = np.asarray(actions)
+        for k, pc in enumerate(self._parent_conns):
+            pc.send(("step", actions[self._bounds[k]:self._bounds[k + 1]]))
+        parts = [pc.recv() for pc in self._parent_conns]
+        infos = []
+        for p in parts:
+            infos.extend(p[3])
+        return (np.concatenate([p[0] for p in parts], axis=0),
+                np.concatenate([p[1] for p in parts]),
+                np.concatenate([p[2] for p in parts]),
+                infos)
+
+    # ------------------------------------------------------------------
 
     def reset(self) -> np.ndarray:
         """Reset all environments and return stacked observations (N, obs_dim)."""
+        if self.sharded:
+            return np.concatenate(self._broadcast("reset"), axis=0)
         if self.in_process:
             return np.stack([env.reset() for env in self.envs], axis=0)
         else:
@@ -144,6 +262,8 @@ class VecA1FlatEnv:
         -------
         obs, rewards, dones, infos
         """
+        if self.sharded:
+            return self._shard_step(actions)
         if self.in_process:
             obs_list, rew_list, done_list, info_list = [], [], [], []
             for i, env in enumerate(self.envs):
@@ -175,6 +295,9 @@ class VecA1FlatEnv:
 
     def set_command_range(self, lo: float, hi: float):
         """Update velocity command range for all parallel environments."""
+        if self.sharded:
+            self._broadcast("set_command_range", (lo, hi))
+            return
         if self.in_process:
             for env in self.envs:
                 env.set_command_range(lo, hi)
@@ -190,6 +313,9 @@ class VecA1FlatEnv:
 
     def set_route_level(self, level: float):
         """Update the route-curriculum level; each environment applies it at its next reset."""
+        if self.sharded:
+            self._broadcast("set_route_level", level)
+            return
         if self.in_process:
             for env in self.envs:
                 env.set_route_level(level)
@@ -200,6 +326,12 @@ class VecA1FlatEnv:
                 pc.recv()
 
     def close(self):
+        if self.sharded:
+            for pc in self._parent_conns:
+                pc.send(("close", None))
+            for p in self._processes:
+                p.join(timeout=5)
+            return
         if self.in_process:
             for env in self.envs:
                 env.close()

@@ -4,7 +4,7 @@ Read this first if you are picking up Phase 5. Background: [phase5_terrain.md](p
 
 ## 0. Current state (13 November, read first)
 
-**Summary of all Phase 5 problems and fixes: [phase5_challenges.md](phase5_challenges.md).** Current best policy: `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` (§18), not yet confirmed on seeds 40000+. The numbered list below is the 12 November state.
+**Next work: the jump plan, Phase-5.1 to Phase-5.10, is in §19.** **Summary of all Phase 5 problems and fixes: [phase5_challenges.md](phase5_challenges.md).** Current best policy: `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` (§18), not yet confirmed on seeds 40000+. The numbered list below is the 12 November state.
 
 1. **Simulator fix (§12).** Before 12 November, MuJoCo dropped contacts with raised steps and hurdles because its static bounding-volume tree went stale when the terrain boxes moved; feet sank into obstacles. `ObstacleTerrain` now disables the midphase. The 2 mm runway/landing seam at x = 2.5 m, where rear feet wedged, is also removed. **Every Phase 5 number from before this fix (§3–§11, Gate 4 included) was measured in the faulty simulation.** Gate 4 must be re-confirmed, and the baselines re-run, in the fixed simulation.
 2. **Gait generator (§12).** `--swing_per_leg` gives each leg its own obstacle lift with a lift-then-reach swing. It raised ckpt_300's L3 crossing without retraining.
@@ -616,3 +616,117 @@ The lean and crouch are largely gone.
 1. Confirm on seeds 40000+ against hs_s42/500, H and the baselines.
 2. If step L6 does not hold, restrict `rear_lift_scale` to hurdles.
 3. Gaps remain unsolved.
+
+## 19. Plan for jumping at levels 6–9 (13 November, proposed, not implemented)
+
+**Why a new approach.** At high levels (hurdle and step 20 cm, gap 40 cm) leg lift alone is not enough. The A1 must trot fast, then use that momentum to jump. Four parts of the current setup prevent that:
+- **Fixed trot generator.** The CPG trots at 3 Hz and only flexes the knee. It cannot make a flight phase, because a foot that only flexes lifts itself but does not push the body up.
+- **Low speeds.** Commands stay at 0.5–0.8 m/s.
+- **Penalties that resist a jump.** Torque and posture penalties charge the push-off and the crouch.
+- **Critic sees only the actor's inputs.**
+
+The plan takes ideas from Extreme Parkour (Cheng et al., 2023) and from the `inter_iit/xterra_train` code base (its `docs/priors.md`, `rewards.md`, `curricula.md`, `critic.md`, `action-noise.md`). Here the robot is a standard quadruped on CPU MuJoCo, so these methods port with less work than in xterra: there are no GPU host-sync rules, no wheels, and no evaluator contract that forbids training-only inputs. The hard part is not the code. It is that PPO must discover a jump, and that is rare with 64 environments.
+
+**Rules for every phase:**
+- Every change is an opt-in `train.py` flag, so old checkpoints replay unchanged.
+- One change per run. Compare against `a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` with 2–3 seeds per arm, and rank an arm by its worse seed.
+- Select on seeds 30000+ and confirm on 40000+. Keep 50000+ for the final gate.
+- Do not edit `a1_parkour_mujoco/*.py` while training runs.
+
+### Phase-5.1 — Baseline and jump measurements
+- Training can now use all cores: `--num_workers 24 --num_envs 256 --torch_threads 4` (`run_guide.md`, "Using all CPU cores").
+- Run the pending seeds-40000+ confirmation of s44/650. Compare against hs_s42/500 and the zero-residual CPG baseline in the fixed simulation; this also re-establishes Gate 4.
+- Add jump metrics to `eval_terrain.py`:
+  - peak base height above the obstacle top;
+  - flight time with all four feet off the ground;
+  - take-off distance from the edge;
+  - approach speed over the last 0.5 m;
+  - foot contacts within 5 cm of an edge;
+  - failure point (riser hit, edge slip, gap fall).
+- **Done when:** a confirmed reference table exists, and every later phase reports these metrics.
+
+### Phase-5.2 — Privileged critic (asymmetric actor-critic)
+- The critic gets inputs the actor does not:
+  - obstacle type, height or width, and the signed distance to the next edge;
+  - true base linear velocity;
+  - the four foot contacts and the edge mask (Phase-5.3);
+  - friction, mass offset and motor strength;
+  - prior weight and phase (Phase-5.6);
+  - curriculum level.
+- `ActorCritic` takes a separate `critic_obs_dim`. When an old checkpoint is loaded, the critic's first layer gets zero columns for the new inputs, as `widen_input_state_dict` already does for the actor.
+- **Why:** whether a jump succeeds depends on the distance to the edge and the speed. A critic that sees these gives much less noisy advantages (xterra `critic.md`; Pinto et al., 2018).
+- **Done when:** value loss falls and level 3–6 success is no worse; ideally the dip between updates 50 and 500 (§18) gets smaller.
+
+### Phase-5.3 — Edge penalty and obstacle-zone rewards
+- **Edge penalty** (Extreme Parkour): `−Σ_i contact_i · edge_mask(p_i)`, where the mask is 1 within about 5 cm of a hurdle or step edge, from the known box geometry in `ObstacleTerrain`. This pushes take-off and landing onto flat ground.
+- **Energy instead of torque in the obstacle zone** (xterra `terms/energy.py`): charge motor heating plus positive mechanical power only; braking is free.
+- **Lower posture, smoothness and action-rate weights in the obstacle zone** (`in_zone`). Keep full weights on flat ground.
+- **Ramp new penalties** linearly from a fraction to full weight (xterra `reward_ramp.py`).
+- **Done when:** edge contacts per crossing drop and riser hits do not rise.
+
+### Phase-5.4 — Run-up speed
+- **Speed reward:** on terrain, replace speed tracking with `min(⟨v, d̂⟩, v_cmd)`, where `d̂` points to the next waypoint (Extreme Parkour; xterra speed projection `min(cmd·v, |cmd|²)`). The cap stops the policy overshooting the command.
+- **Speed tied to level:** the command range rises with the obstacle level (about 0.6 m/s at L0 to 1.5–2.0 m/s at L9). Flat waypoint tasks keep 0.5–0.8.
+- **Speed limit raised by test** (xterra `speed_tracking.py`): raise the command maximum only after a tracking test passes at the current maximum.
+- **Flat sprint task:** about 20 % of environments, so the fast trot is learned before it is needed for jumping.
+- **Done when:** flat tracking at 1.5 m/s is within 0.2 m/s, and approach speed rises at levels 6–9.
+
+### Phase-5.5 — Gait freedom
+- Two new actions change the CPG step frequency (about 2–5 Hz) and stride length (residual on the base values). A1 cannot reach 1.5 m/s at 3 Hz.
+- Allow a larger joint action range in the obstacle zone. Check that `action_scale` (0.25), the clip and the 33.5 N·m torque limit permit a full knee extension.
+- **Noise** (xterra `action-noise.md`):
+  - fixed σ for the frequency and stride actions;
+  - learned and capped σ for the joints;
+  - smoothness penalties computed on the mean action, not the sampled one, because their cost grows with σ².
+- **Done when:** the trot is stable at 1.5–2.0 m/s and Phase-5.4 results hold.
+
+### Phase-5.6 — Take-off prior with a scheduled fade (APEX method)
+- When the height scan sees an edge 0.3–0.5 m ahead, add a short scripted motion to the joint targets: crouch, then a knee and hip push, with the front pair leading the hind pair for hurdles and steps. Add the knee push term from xterra `sine_stroke.py`.
+- **Weight schedule** (xterra `schedules.py`, `schedule_triggered.py`): weight 1 until the policy reaches the levels where the prior teaches, then a cosine fade to exactly 0 within the run. `train.py` refuses a run that ends before the weight reaches 0.
+- **Search the motion first:** open-loop search on the zero-residual CPG with fixed speed, as in xterra `tools/stroke_search.py`. Training decides which motion is best; xterra found that policies drop the prior's own pattern.
+- **Done when:** flight phases appear in the metrics at levels 5–7, and success holds after the weight reaches 0.
+- **Note:** a scripted gap jump was tried on 12 November and removed (§0). This prior differs: it fades out and the policy learns on top of it.
+
+### Phase-5.7 — CPG fade near obstacles
+- In the obstacle zone, scale the CPG offsets down (learned or scheduled), so the network has direct joint control for take-off and landing. On flat ground the CPG and per-leg swing stay as they are.
+- **Done when:** all four feet leave the ground together at levels 7–9 without loss on levels 0–6.
+
+### Phase-5.8 — Gaps
+- **Curriculum fix:** demote when the base reaches the gap but does not land beyond it. Today a fall inside the gap never demotes, so gaps stay at level 4 (§18).
+- **Rewards:** progress past the far edge, and peak base height over the gap. The edge penalty from Phase-5.3 applies to both lips.
+- **Done when:** gap L3 success is at least 0.8 and the gap level rises in training.
+
+### Phase-5.9 — Adaptive terrain curriculum and scale
+- Replace the fixed promote/demote rule with a per-type level distribution that widens only while success stays above a set level (xterra `doraemon.py`, DORAEMON, Tiboni et al., ICLR 2024). A trust region limits each change.
+- Use more environments (256 or more over the 28 cores, or more seeds in parallel), because successful jumps are rare early in training.
+- **Done when:** training levels reach 8–9 on all three types.
+
+### Phase-5.10 — Gate
+- Final selection on seeds 30000+ and confirmation on 40000+ against s44/650 and the baselines.
+- Report flat control and the Phase 3 route suite as non-regression checks.
+- Run `--final_test` on seeds 50000+ once.
+
+**Order and dependencies:**
+- 5.1 comes first.
+- 5.2 and 5.3 are cheap and help every later phase.
+- 5.4 and 5.5 must come before 5.6 and 5.7, because a jump needs run-up speed.
+- 5.8 can run in parallel after 5.3.
+- 5.9 and 5.10 come last.
+
+## 20. Confirmation of s44/650 on seeds 40000+ (14 November)
+
+`logs/terrain_validation/presentation_compare`: fixed simulator, 20 episodes per cell, levels 0–9, 0.5–0.8 m/s. Success rate pooled over levels 0–9:
+
+| policy | flat (L0) | hurdle | step | gap |
+|---|---|---|---|---|
+| zero-residual CPG | 0.40 | 0.00 | 0.06 | 0.01 |
+| Phase 4 parent (scan_flat/700) | 1.00 | 0.04 | 0.09 | 0.08 |
+| Gate 4 (swing64_cap/300) | 1.00 | 0.16 | 0.19 | 0.13 |
+| **hind_L4_s44/650** | **0.80** | **0.62** | **0.54** | **0.18** |
+
+- Per level for s44/650: hurdle L5 0.70, L6 0.60, L8 0.55, L9 0.15; step L3 0.80, L6 0.40, L8 0.05; gap L3 0.30, L4 0.20, L5+ 0.00.
+- Selection bias: the hurdle and step L3/L5/L6 cells give 0.63 here, against 0.85 on the selection seeds (§18).
+- Flat regression: flat success is 0.80 (crossing 0.95), with timeouts as the failure mode.
+- The Gate 4 checkpoint in the fixed simulator reaches 0.30 hurdle crossing at L0/3/6/9, against 0.48 measured before the fix.
+
+Plots and comparison videos: `media/presentation/README.md`.

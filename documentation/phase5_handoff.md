@@ -760,4 +760,39 @@ These numbers already confirm what §19 predicts:
 
 Edge and riser counts are high in episodes that get stuck at the obstacle, because the robot keeps stepping into it. Compare them between policies, not as absolute values.
 
-**Next.** Run `run_guide.md` §8.1 steps 2–4 to build the confirmed reference table. Then move to Phase-5.2 (privileged critic).
+### 21.1 Reference table (seeds 40000+, 40 episodes per cell, levels 0–9, 0.5–0.8 m/s, fixed simulator)
+
+`logs/terrain_validation/phase51_reference`. Pooled crossing rate (95 % Wilson interval) / success rate:
+
+| policy | flat | hurdle | step | gap |
+|---|---|---|---|---|
+| **hind_L4_s44/650 (best)** | 0.97 / 0.85 | **0.80 [0.76, 0.84] / 0.69** | **0.72 [0.67, 0.76] / 0.59** | **0.27 [0.23, 0.32] / 0.23** |
+| spec_hs_s42/500 (its warm start) | 1.00 / 0.90 | 0.65 / 0.54 | 0.66 / 0.59 | 0.03 / 0.03 |
+| swing64_cap/300 (11 Nov Gate 4) | 1.00 / 1.00 | 0.21 / 0.17 | 0.26 / 0.23 | 0.13 / 0.12 |
+| scan_flat/700 (Phase 4 parent) | 1.00 / 1.00 | 0.04 [0.02, 0.06] / 0.04 | 0.10 / 0.10 | 0.07 / 0.07 |
+| zero-residual CPG | 0.55 / 0.45 | 0.01 [0.00, 0.02] / 0.00 | 0.06 / 0.05 | 0.01 / 0.01 |
+
+**Gate 4 holds in the fixed simulator.** The best policy's hurdle interval [0.76, 0.84] lies far above both the zero-residual CPG and the Phase 4 parent. The 11 Nov Gate 4 checkpoint drops to 0.21, against 0.48 measured in the faulty simulator.
+
+Success by level, best policy:
+
+| | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | L9 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| hurdle | 0.82 | 0.82 | 0.82 | 0.82 | 0.78 | 0.80 | 0.72 | 0.68 | 0.45 | 0.17 |
+| step | 0.85 | 0.82 | 0.85 | 0.85 | 0.78 | 0.68 | 0.45 | 0.30 | 0.15 | 0.20 |
+| gap | 0.57 | 0.42 | 0.45 | 0.50 | 0.28 | 0.05 | 0.00 | 0.05 | 0.00 | 0.00 |
+
+**Flat route suite** (`logs/waypoint_v2_validation/phase51_flat_check`, seeds 40000+, 40 episodes per course): best policy **0.78** completion (fall 0.03, timeout 0.18) against **0.99** for the Phase 4 parent. **This is a real regression,** almost entirely timeouts.
+- To run this suite at all, `eval_waypoint_iter2.py` now appends the constant flat-ground skill input `[1, 0, 0, 0, 0]` for `--skill_obs` checkpoints. That is exactly what the environment produces away from obstacles (test in `test_iter2_tools.py`). Before this change the suite crashed on 184-input checkpoints.
+
+### 21.2 What the jump metrics show (best policy unless stated)
+
+1. **It slows down instead of building speed.** Approach speed is 0.51 m/s on flat (mean command 0.65), and drops with level: hurdle L0→L9 0.52→0.34, step 0.53→0.37, gap 0.50→0.14.
+   - The 11 Nov checkpoint and the Phase 4 parent approach at 0.84–1.06 m/s.
+   - Terrain training taught the robot to creep up to obstacles. Together with the flat-route timeouts, this makes speed the main bottleneck (Phase-5.4).
+2. **There are no jumps.** Peak base height above the obstacle top *falls* with level (hurdle 0.24 → 0.17 m, step 0.25 → 0.22 m), so the body does not rise to meet higher obstacles.
+   - `fly%` rises with level (hurdle L9 0.90), but those are short airborne moments while stumbling at the obstacle, not ballistic jumps. Read `fly%` together with `peak`.
+3. **Hind feet take off too close to the edge**, 3–10 cm against 9–16 cm for the front feet, and riser hits are the main failure on hurdles and steps (L9: 33/33 hurdle and 32/32 step failures).
+4. **Gap failures are falls into the trench at the obstacle** (L6+: 38–40 of 40). The robot walks in at 0.14–0.20 m/s.
+
+**Next.** Phase-5.2 (privileged critic), then Phase-5.3. Given 21.2, Phase-5.4 (run-up speed) is the most important change. Every later arm must also report the flat route suite, because it is the regression check that the best policy fails.

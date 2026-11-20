@@ -258,3 +258,34 @@ class EvalSpecTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFlatSkillPad(unittest.TestCase):
+    """The route suite pads a skill-input policy with the constant flat-ground skill vector."""
+
+    def test_pad_matches_env_on_flat_terrain(self):
+        from eval_waypoint_iter2 import SKILL_WALK
+        cfg = A1EnvConfig()
+        cfg.waypoint.enabled = True
+        cfg.terrain.enabled = True
+        cfg.terrain.skill_obs = True
+        cfg.terrain.fixed_type = "flat"
+        env = A1FlatEnv(cfg)
+        np.random.seed(0)
+        obs = env.reset()
+        for _ in range(20):
+            np.testing.assert_array_equal(obs[-5:], SKILL_WALK)
+            obs, _, done, _ = env.step(np.zeros(12))
+            if done:
+                break
+        env.close()
+
+    def test_pad_selection(self):
+        from eval_waypoint_iter2 import flat_skill_pad
+        cfg = A1EnvConfig()
+        ck = lambda n: {"actor_critic": {"actor.0.weight": torch.zeros(4, n)}}
+        self.assertIsNone(flat_skill_pad(ck(179), cfg, 179))
+        cfg.terrain.skill_obs = True
+        np.testing.assert_array_equal(flat_skill_pad(ck(184), cfg, 179), [1, 0, 0, 0, 0])
+        with self.assertRaises(RuntimeError):
+            flat_skill_pad(ck(190), cfg, 179)

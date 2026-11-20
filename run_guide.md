@@ -697,7 +697,7 @@ for label, r in s.items():
 PY
 ```
 
-**Step 4: flat route suite, non-regression** (the Phase 3 parent scored 0.99)
+**Step 4: flat route suite, non-regression** (the Phase 4 parent scores 0.99; the best policy 0.78, handoff §21.1). `--skill_obs` checkpoints get the constant flat-ground skill input automatically.
 ```bash
 python eval_waypoint_iter2.py --seed_base 40000 --episodes 40 $SPEC --workers 24 --checkpoints $P4 $BEST \
     --out logs/waypoint_v2_validation/phase51_flat_check

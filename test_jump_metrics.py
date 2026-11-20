@@ -112,6 +112,8 @@ class TestTracker(unittest.TestCase):
         self.assertAlmostEqual(r["approach_speed"], 0.7)
         for k in ("peak_over_top", "flight_max_s", "takeoff_front_m"):
             self.assertTrue(math.isnan(r[k]), k)
+        tr.riser_hits = 2
+        self.assertEqual(tr.result("timeout")["fail_cause"], "timeout")
         s = summarize_cell([r])
         self.assertIsNone(s["peak_over_top"])
         self.assertIsNone(s["flight_rate"])

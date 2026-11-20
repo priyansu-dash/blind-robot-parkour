@@ -135,6 +135,25 @@ def checkpoint_labels(paths):
             for p, name in zip(paths, names)}
 
 
+SKILL_WALK = np.array([1.0, 0.0, 0.0, 0.0, 0.0])
+
+
+def flat_skill_pad(ckpt, cfg, env_dim):
+    """Constant obstacle-skill input for a terrain policy trained with terrain.skill_obs.
+
+    The route suite runs with the terrain off, so the environment does not append the 5-value skill
+    input. On flat ground, away from any obstacle, that input is always the 'walk' one-hot with zero
+    distance and size (env._skill_vector), so it is appended here as a constant. Returns None when
+    the checkpoint does not use the skill input.
+    """
+    n_in = int(ckpt["actor_critic"]["actor.0.weight"].shape[1])
+    if n_in == env_dim:
+        return None
+    if n_in == env_dim + len(SKILL_WALK) and getattr(cfg.terrain, "skill_obs", False):
+        return SKILL_WALK.copy()
+    raise RuntimeError(f"checkpoint expects {n_in} inputs, the flat route environment gives {env_dim}")
+
+
 def evaluate_job(job):
     """One (checkpoint, course) pair -> list of episode records."""
     import torch
@@ -145,9 +164,11 @@ def evaluate_job(job):
     cfg.waypoint.points = tuple(map(tuple, job["points"]))
     env = A1FlatEnv(copy.deepcopy(cfg))
     commands = IsolatedCommands(env) if job.get("noise_push") else None
-    policy = None
+    policy, skill_pad = None, None
     if not job["cpg"]:
-        policy = ActorCritic(env.observation_space_dim, env.action_space_dim, **ckpt["policy_config"])
+        skill_pad = flat_skill_pad(ckpt, cfg, env.observation_space_dim)
+        n_in = env.observation_space_dim + (0 if skill_pad is None else len(skill_pad))
+        policy = ActorCritic(n_in, env.action_space_dim, **ckpt["policy_config"])
         policy.load_state_dict(ckpt["actor_critic"])
         policy.eval()
     records = []
@@ -164,8 +185,9 @@ def evaluate_job(job):
             if policy is None:
                 action = np.zeros(12)
             else:
+                x = obs if skill_pad is None else np.concatenate([obs, skill_pad.astype(obs.dtype)])
                 with torch.inference_mode():
-                    action = policy.act_inference(torch.from_numpy(obs).unsqueeze(0))[0].numpy()
+                    action = policy.act_inference(torch.from_numpy(x).unsqueeze(0))[0].numpy()
             obs, reward, done, info = env.step(action)
             if not np.isfinite(obs).all() or not math.isfinite(reward):
                 raise RuntimeError(f"nonfinite: {job['checkpoint']} {job['course']} seed {seed}")

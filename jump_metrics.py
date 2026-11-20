@@ -148,8 +148,11 @@ class JumpTracker:
             where = "landing"
         else:
             where = "after"
-        cause = ("gap_fall" if self.gap_fall else "riser_hit" if self.riser_hits else
-                 "edge_slip" if self.edge_touchdowns else terminal)
+        if not self.edges:
+            cause = terminal       # flat: a corner contact at the box seam is not a riser failure
+        else:
+            cause = ("gap_fall" if self.gap_fall else "riser_hit" if self.riser_hits else
+                     "edge_slip" if self.edge_touchdowns else terminal)
         out.update(fail_where=where, fail_cause=cause)
         return out
 

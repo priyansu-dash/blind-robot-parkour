@@ -749,6 +749,8 @@ python viz_height_scan.py --course hurdle --level 6 --checkpoint logs/a1_A1_priv
 
 After training, tell me. I run selection (seeds 30000+), confirmation with jump metrics (40000+) and the flat route suite, and pick the A winner. That winner is the warm start and control for segment B.
 
+**Result (20 November, handoff §24):** the privileged critic wins. The winner is `logs/a1_A1_priv_s42/20261120_192136/ckpt_000400.pt`: obstacle success 0.59 (s44/650: 0.51), hurdle and step levels 6–9 0.62 (0.40), flat route suite 0.98 (0.78). So `A_WIN` is that checkpoint and `A_FLAG="--privileged_critic"`.
+
 ### 8.3 Segment B: run-up speed and the flat-route regression
 
 **Measured first, without training** (`logs/terrain_validation/speedcheck_cmd*`, flat course, constant command, 20 episodes): the best policy reaches 1.03 m/s at a 1.0 command and 1.25 m/s at 1.5, with flat success 1.00 at both. So the gait can go fast; the policy just under-tracks low commands (0.56 m/s at 0.65). No new gait actions are needed. Speed alone costs hurdle L6 success (0.90 → 0.60 at 1.0 m/s, through riser hits), so speed has to come together with the take-off work (segments C and D).
@@ -766,8 +768,8 @@ Evaluators ignore all four by default, so every policy is still scored at `--cmd
 
 **Train.** `A_WIN` is the segment-A winner I report, and `A_FLAG` is `--privileged_critic` if the critic arm won (empty otherwise). Six runs, one after another, about 17 min each:
 ```bash
-A_WIN=<A winner checkpoint>
-A_FLAG="--privileged_critic"          # or "" if the baseline arm won
+A_WIN=logs/a1_A1_priv_s42/20261120_192136/ckpt_000400.pt     # segment A winner (handoff §24)
+A_FLAG="--privileged_critic"
 B_COMMON="${A_COMMON/--init_from $BEST/--init_from $A_WIN} $A_FLAG"
 SPEED="--level_cmd 1.5 --sprint 0.2 1.5 --speed_gate 1.0 0.1 0.85 100"
 for s in 42 43; do

@@ -835,3 +835,48 @@ Measurements made while implementing:
 - **Take-off prior, open loop:** no gain on the untrained policy. The loss is on steps, so in training the prior is restricted to hurdles and gaps (run_guide §8.5).
 
 Run order: A → B → C → D, each warm-starting from the previous winner. I evaluate after each segment.
+
+## 24. Segment A results (20 November)
+
+**Training:** four runs at 256 environments with 24 workers, 800 updates each, warm start from s44/650 (`run_guide.md` §8.2). All four finished cleanly in 16–17 min.
+- `a1_A0_base_s42/20261120_190522`, `a1_A0_base_s43/20261120_193822`: baseline.
+- `a1_A1_priv_s42/20261120_192136`, `a1_A1_priv_s43/20261120_195442`: `--privileged_critic`.
+
+The privileged critic's value loss over the last 50 updates was 0.34, against 0.51 for the baseline (seed 42).
+
+**Selection** (`logs/terrain_validation/A_select`, seeds 30000+, every 50th checkpoint, levels 0/3/5/6/8/9, 10 episodes per cell): mean obstacle success over the checkpoints after update 0, per run:
+
+| | s42 | s43 |
+|---|---|---|
+| baseline | 0.46 | 0.39 (0.28 at update 600) |
+| privileged critic | 0.46 | 0.46 |
+
+The privileged critic wins on the worse seed: it keeps the policy stable, while the baseline's seed 43 sags in the middle of the run.
+
+**Confirmation** (`logs/terrain_validation/A_confirm`, seeds 40000+, levels 0–9, 40 episodes per cell) and **flat route suite** (`logs/waypoint_v2_validation/A_flat_check`, seeds 40000+, 40 episodes per course). Both at 0.5–0.8 m/s. Obstacle success = mean over hurdle, step and gap; L6–9 = mean success over hurdle and step levels 6–9.
+
+| policy | flat | hurdle | step | gap | obstacle success | L6–9 | route suite |
+|---|---|---|---|---|---|---|---|
+| s44/650 (previous best) | 0.85 | 0.69 | 0.59 | 0.23 | 0.505 | 0.40 | 0.78 |
+| A0 s42/350 | 0.88 | 0.68 | 0.67 | 0.18 | 0.506 | 0.44 | 0.89 |
+| A0 s42/750 | 0.85 | 0.65 | 0.74 | 0.09 | 0.492 | 0.54 | 0.86 |
+| A0 s43/100 | 0.90 | 0.54 | 0.63 | 0.17 | 0.445 | 0.28 | 0.89 |
+| A0 s43/750 | 0.85 | 0.65 | 0.68 | 0.13 | 0.486 | 0.54 | 0.84 |
+| A1 s42/250 | 1.00 | 0.75 | 0.77 | 0.28 | **0.600** | 0.48 | **1.00** |
+| **A1 s42/400 (winner)** | **1.00** | **0.77** | **0.79** | 0.21 | 0.592 | **0.62** | **0.98** |
+| A1 s43/200 | 0.90 | 0.63 | 0.75 | 0.18 | 0.520 | 0.40 | 0.91 |
+| A1 s43/300 | 0.88 | 0.67 | 0.72 | 0.19 | 0.525 | 0.50 | 0.84 |
+
+**Winner: `logs/a1_A1_priv_s42/20261120_192136/ckpt_000400.pt`.** Against s44/650:
+- obstacle success 0.505 → 0.592;
+- hurdle levels 6–9: 0.72/0.68/0.45/0.17 → 0.78/0.72/0.53/0.28;
+- step levels 6–9: 0.45/0.30/0.15/0.20 → 0.85/0.70/0.65/0.42;
+- flat route suite 0.78 → 0.98, so the §21.1 regression is gone.
+
+It was chosen over A1 s42/250 for its levels 6–9 (0.62 against 0.48); 250 has slightly better gaps and route suite. Choosing between two candidates on the confirmation seeds adds a small selection bias, and the final gate (segment H) uses the reserved seeds.
+
+**Still unchanged:**
+- Approach speed is about 0.5 m/s at hurdle L6 for every policy, and peak base height over the obstacle is 0.17–0.20 m. So there is still no run-up and no jump, which is what segments B–D target.
+- Gaps stay at 0.1–0.28 success.
+
+**Next: segment B** (`run_guide.md` §8.3), warm start from the winner, with `--privileged_critic`.

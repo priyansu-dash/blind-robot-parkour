@@ -126,6 +126,9 @@ class A1FlatEnv:
         self._last_contacts = np.ones(4, dtype=bool)
         self._effective_freq = getattr(self.cfg.control, "cpg_freq", 3.0)
 
+        # Values set by the trainer at run time (VecA1FlatEnv.set_runtime); defaults = off.
+        self._runtime: Dict[str, float] = {"prior_weight": 1.0, "speed_cap": 0.0, "penalty_ramp": 1.0}
+
         self._episode_sums: Dict[str, float] = {}
         # Phase 5 terrain reward state (only used with terrain.shaping).
         self._shaping = bool(getattr(getattr(self.cfg, "terrain", None), "enabled", False)
@@ -226,6 +229,88 @@ class A1FlatEnv:
         else:
             out[0] = 1.0
         return out
+
+    # -- privileged critic inputs (cfg.obs.privileged_critic; training only) -------------------
+    PRIVILEGED_DIM = 25
+    EDGE_MASK_RADIUS = 0.05          # a foot within this distance (along x) of an edge [m]
+
+    @property
+    def critic_extra_dim(self) -> int:
+        return self.PRIVILEGED_DIM if getattr(self.cfg.obs, "privileged_critic", False) else 0
+
+    def foot_contacts(self) -> np.ndarray:
+        """(4,) bool: each foot (FL, FR, RL, RR) touches anything."""
+        out = np.zeros(4, dtype=bool)
+        feet = self._ordered_foot_geom_ids
+        for ci in range(self.data.ncon):
+            con = self.data.contact[ci]
+            for fi, fid in enumerate(feet):
+                if con.geom1 == fid or con.geom2 == fid:
+                    out[fi] = True
+        return out
+
+    def foot_edge_mask(self) -> np.ndarray:
+        """(4,) float: 1 for each foot within EDGE_MASK_RADIUS (along x) of an obstacle edge."""
+        out = np.zeros(4)
+        if self._terrain is None:
+            return out
+        edges = self._terrain.edges()
+        if not edges:
+            return out
+        for fi, fid in enumerate(self._ordered_foot_geom_ids):
+            fx = float(self.data.geom_xpos[fid][0])
+            out[fi] = float(any(abs(fx - e) <= self.EDGE_MASK_RADIUS for e in edges))
+        return out
+
+    def critic_extra(self) -> np.ndarray:
+        """Privileged critic inputs for the current state (no random draws, no side effects).
+
+        [0:4]   terrain type one-hot (flat, hurdle, step, gap); flat when terrain is off
+        [4]     obstacle size / 0.4 m
+        [5]     first edge x - base x [m], clipped to [-1, 2]
+        [6]     last edge x - base x [m], clipped to [-1, 2]
+        [7]     curriculum level / (levels - 1)
+        [8:11]  base linear velocity in the body frame [m/s]
+        [11]    base height above the running surface - 0.26 m
+        [12:16] foot contacts (FL, FR, RL, RR)
+        [16:20] foot edge mask
+        [20]    friction coefficient
+        [21]    trunk mass offset [kg]
+        [22]    motor strength factor (Kp / nominal)
+        [23]    take-off prior weight (segment D; 0 when off)
+        [24]    take-off prior phase in [0, 1] (0 when inactive)
+        """
+        out = np.zeros(self.PRIVILEGED_DIM)
+        t = self._terrain
+        x = float(self.data.qpos[0])
+        if t is None:
+            out[0] = 1.0
+        else:
+            out[("flat", "hurdle", "step", "gap").index(t.kind)] = 1.0
+            out[4] = max(t.hurdle_h, t.step_h, t.gap) / 0.4
+            edges = t.edges()
+            if edges:
+                out[5] = np.clip(edges[0] - x, -1.0, 2.0)
+                out[6] = np.clip(edges[-1] - x, -1.0, 2.0)
+            out[7] = t.level / max(1, t.cfg.num_levels - 1)
+        out[8:11] = quat_rotate_inverse(self._get_base_quat(), self._get_base_lin_vel_world())
+        out[11] = self._height_above_ground(self._get_base_pos()) - 0.26
+        out[12:16] = self.foot_contacts()
+        out[16:20] = self.foot_edge_mask()
+        out[20] = float(self.model.geom_friction[0, 0])
+        out[21] = float(self.model.body_mass[self._trunk_body_id]) - self._default_trunk_mass
+        out[22] = float(self._motor_kp[0]) / float(self.cfg.control.stiffness)
+        out[23], out[24] = self._prior_state()
+        return out.astype(np.float32)
+
+    def _prior_state(self):
+        """(weight, phase) of the take-off prior; (0, 0) until segment D enables it."""
+        return 0.0, 0.0
+
+    # -- runtime settings pushed by the trainer each update (schedules, caps) ------------------
+    def set_runtime(self, **values):
+        """Training-time values set by the runner, e.g. prior_weight, speed_cap, penalty_ramp."""
+        self._runtime.update({k: float(v) for k, v in values.items()})
 
     @property
     def action_space_dim(self) -> int:

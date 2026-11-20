@@ -78,9 +78,11 @@ class PPO:
         num_steps_per_env: int,
         obs_dim: int,
         action_dim: int,
+        critic_obs_dim: int = 0,
     ):
         self.storage = RolloutStorage(
-            num_envs, num_steps_per_env, obs_dim, action_dim, self.device
+            num_envs, num_steps_per_env, obs_dim, action_dim, self.device,
+            critic_obs_dim=critic_obs_dim,
         )
 
     def act(
@@ -112,6 +114,7 @@ class PPO:
         done: torch.Tensor,
         timeout: torch.Tensor,
         terminal_values: Optional[torch.Tensor] = None,
+        critic_obs: Optional[torch.Tensor] = None,
     ):
         """
         Store the transition in the rollout buffer.
@@ -133,6 +136,7 @@ class PPO:
             value       = last["value"],
             action_mu   = last["action_mu"],
             action_sig  = last["action_sig"],
+            critic_obs  = critic_obs,
         )
 
     def compute_returns(self, last_obs: torch.Tensor):

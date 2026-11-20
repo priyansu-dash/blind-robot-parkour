@@ -50,15 +50,7 @@ METRIC_KEYS = ("approach_speed", "peak_over_top", "flight_max_s", "flight_total_
 
 def obstacle_edges(terrain):
     """(edge x positions in course order, obstacle top height) for the current terrain."""
-    ox = float(terrain.cfg.obstacle_x)
-    if terrain.kind == "hurdle":
-        half = float(terrain.cfg.hurdle_length) / 2
-        return [ox - half, ox + half], float(terrain.hurdle_h)
-    if terrain.kind == "step":
-        return [ox], float(terrain.step_h)
-    if terrain.kind == "gap":
-        return [ox, ox + float(terrain.gap)], 0.0
-    return [], 0.0
+    return terrain.edges(), terrain.obstacle_top()
 
 
 class JumpTracker:

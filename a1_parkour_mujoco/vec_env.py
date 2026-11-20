@@ -63,6 +63,9 @@ def _worker(conn, cfg: A1EnvConfig):
         elif cmd == "set_route_level":
             env.set_route_level(data)
             conn.send(True)
+        elif cmd == "set_runtime":
+            env.set_runtime(**data)
+            conn.send(True)
         elif cmd == "close":
             env.close()
             break
@@ -92,15 +95,16 @@ def _shard_worker(conn, cfg: A1EnvConfig, num_envs: int, seed: Optional[int]):
         if cmd == "step":
             obs_l, rew_l, done_l, info_l = [], [], [], []
             for env, a in zip(envs, data):
-                obs, rew, done, info = env.step(a)
-                if done:
-                    info["terminal_observation"] = obs.copy()
-                    obs = env.reset()
+                obs, rew, done, info = _step_env(env, a)
                 obs_l.append(obs); rew_l.append(rew); done_l.append(done); info_l.append(info)
             conn.send((np.stack(obs_l, axis=0), np.array(rew_l, dtype=np.float32),
-                       np.array(done_l, dtype=bool), info_l))
+                       np.array(done_l, dtype=bool), info_l, _critic_extras(envs)))
         elif cmd == "reset":
-            conn.send(np.stack([env.reset() for env in envs], axis=0))
+            conn.send((np.stack([env.reset() for env in envs], axis=0), _critic_extras(envs)))
+        elif cmd == "set_runtime":
+            for env in envs:
+                env.set_runtime(**data)
+            conn.send(True)
         elif cmd == "set_command_range":
             for env in envs:
                 env.set_command_range(data[0], data[1])
@@ -115,6 +119,25 @@ def _shard_worker(conn, cfg: A1EnvConfig, num_envs: int, seed: Optional[int]):
             break
         else:
             raise ValueError(f"Unknown command: {cmd}")
+
+
+def _step_env(env, action):
+    """Step one environment with auto-reset. On termination the terminal observation (and the
+    terminal privileged critic inputs, when enabled) go into info before the reset."""
+    obs, rew, done, info = env.step(action)
+    if done:
+        info["terminal_observation"] = obs.copy()
+        if env.critic_extra_dim:
+            info["terminal_critic_extra"] = env.critic_extra()
+        obs = env.reset()
+    return obs, rew, done, info
+
+
+def _critic_extras(envs):
+    """(n, k) privileged critic inputs of the current states, or None when disabled."""
+    if not envs[0].critic_extra_dim:
+        return None
+    return np.stack([env.critic_extra() for env in envs], axis=0)
 
 
 # ---------------------------------------------------------------------------
@@ -145,6 +168,7 @@ class VecA1FlatEnv:
         # num_workers > 1: blocks of environments in worker processes ("sharded" mode).
         self.sharded    = self.num_workers > 1
         self.in_process = in_process and not self.sharded
+        self.last_critic_extra = None    # (N, critic_extra_dim) after each reset/step, or None
         if self.sharded:
             self._start_shards(seed)
             return
@@ -153,13 +177,17 @@ class VecA1FlatEnv:
             self.envs = [A1FlatEnv(cfg=copy.deepcopy(self.cfg)) for _ in range(num_envs)]
             self.obs_dim    = self.envs[0].observation_space_dim
             self.action_dim = self.envs[0].action_space_dim
+            self.critic_extra_dim = self.envs[0].critic_extra_dim
             self._parent_conns = None
             self._processes    = None
         else:
             probe = A1FlatEnv(cfg=self.cfg)
             self.obs_dim    = probe.observation_space_dim
             self.action_dim = probe.action_space_dim
+            self.critic_extra_dim = probe.critic_extra_dim
             probe.close()
+            if self.critic_extra_dim:
+                raise NotImplementedError("the privileged critic needs in-process or --num_workers mode")
             del probe
 
             ctx = mp.get_context("spawn")
@@ -181,6 +209,7 @@ class VecA1FlatEnv:
         probe = A1FlatEnv(cfg=self.cfg)
         self.obs_dim    = probe.observation_space_dim
         self.action_dim = probe.action_space_dim
+        self.critic_extra_dim = probe.critic_extra_dim
         probe.close()
         del probe
         base, extra = divmod(self.num_envs, self.num_workers)
@@ -229,6 +258,8 @@ class VecA1FlatEnv:
         infos = []
         for p in parts:
             infos.extend(p[3])
+        self.last_critic_extra = (np.concatenate([p[4] for p in parts], axis=0)
+                                  if self.critic_extra_dim else None)
         return (np.concatenate([p[0] for p in parts], axis=0),
                 np.concatenate([p[1] for p in parts]),
                 np.concatenate([p[2] for p in parts]),
@@ -239,9 +270,14 @@ class VecA1FlatEnv:
     def reset(self) -> np.ndarray:
         """Reset all environments and return stacked observations (N, obs_dim)."""
         if self.sharded:
-            return np.concatenate(self._broadcast("reset"), axis=0)
+            parts = self._broadcast("reset")
+            self.last_critic_extra = (np.concatenate([p[1] for p in parts], axis=0)
+                                      if self.critic_extra_dim else None)
+            return np.concatenate([p[0] for p in parts], axis=0)
         if self.in_process:
-            return np.stack([env.reset() for env in self.envs], axis=0)
+            obs = np.stack([env.reset() for env in self.envs], axis=0)
+            self.last_critic_extra = _critic_extras(self.envs)
+            return obs
         else:
             for pc in self._parent_conns:
                 pc.send(("reset", None))
@@ -267,14 +303,12 @@ class VecA1FlatEnv:
         if self.in_process:
             obs_list, rew_list, done_list, info_list = [], [], [], []
             for i, env in enumerate(self.envs):
-                obs, rew, done, info = env.step(actions[i])
-                if done:
-                    info["terminal_observation"] = obs.copy()
-                    obs = env.reset()
+                obs, rew, done, info = _step_env(env, actions[i])
                 obs_list.append(obs)
                 rew_list.append(rew)
                 done_list.append(done)
                 info_list.append(info)
+            self.last_critic_extra = _critic_extras(self.envs)
             return (
                 np.stack(obs_list, axis=0),
                 np.array(rew_list, dtype=np.float32),
@@ -304,6 +338,19 @@ class VecA1FlatEnv:
         else:
             for pc in self._parent_conns:
                 pc.send(("set_command_range", (lo, hi)))
+            for pc in self._parent_conns:
+                pc.recv()
+
+    def set_runtime(self, **values):
+        """Push trainer-side values (schedules, caps) to every environment."""
+        if self.sharded:
+            self._broadcast("set_runtime", values)
+        elif self.in_process:
+            for env in self.envs:
+                env.set_runtime(**values)
+        else:
+            for pc in self._parent_conns:
+                pc.send(("set_runtime", values))
             for pc in self._parent_conns:
                 pc.recv()
 

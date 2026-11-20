@@ -37,6 +37,7 @@ class RolloutStorage:
         obs_dim: int,
         action_dim: int,
         device: str = "cpu",
+        critic_obs_dim: int = 0,
     ):
         self.num_envs   = num_envs
         self.num_steps  = num_steps
@@ -48,6 +49,9 @@ class RolloutStorage:
         # Pre-allocate tensors
         N, T = num_envs, num_steps
         self.obs        = torch.zeros(T, N, obs_dim,    device=device)
+        # Privileged critic: separate critic inputs (actor obs + training-only values).
+        self.critic_obs = (torch.zeros(T, N, critic_obs_dim, device=device)
+                           if critic_obs_dim else None)
         self.actions    = torch.zeros(T, N, action_dim, device=device)
         self.rewards    = torch.zeros(T, N,              device=device)
         self.dones      = torch.zeros(T, N,              device=device, dtype=torch.bool)
@@ -70,9 +74,12 @@ class RolloutStorage:
         value: torch.Tensor,      # (N,)
         action_mu: torch.Tensor,  # (N, action_dim)
         action_sig: torch.Tensor, # (N, action_dim)
+        critic_obs: torch.Tensor = None,  # (N, critic_obs_dim), privileged critic only
     ):
         t = self.step
         self.obs[t]        = obs
+        if self.critic_obs is not None:
+            self.critic_obs[t] = critic_obs
         self.actions[t]    = action
         self.rewards[t]    = reward
         self.dones[t]      = done
@@ -127,6 +134,7 @@ class RolloutStorage:
 
         # Flatten time × env
         obs_flat       = self.obs.view(total, -1)
+        cobs_flat      = obs_flat if self.critic_obs is None else self.critic_obs.view(total, -1)
         acts_flat      = self.actions.view(total, -1)
         log_probs_flat = self.log_probs.view(total)
         vals_flat      = self.values.view(total)
@@ -144,7 +152,7 @@ class RolloutStorage:
                 idx = indices[start: start + mini_batch_size]
                 yield (
                     obs_flat[idx],         # obs
-                    obs_flat[idx],         # critic_obs (same for teacher)
+                    cobs_flat[idx],        # critic_obs (= obs unless the critic is privileged)
                     acts_flat[idx],        # actions
                     vals_flat[idx],        # target_values
                     adv_flat[idx],         # advantages

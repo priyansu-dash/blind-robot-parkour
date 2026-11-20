@@ -208,6 +208,23 @@ class ObstacleTerrain:
         top = self.hurdle_h if self.hurdle_h > 0 else -(float(self.cfg.pit_depth) + 0.05)
         self.model.geom_pos[self._hurdle] = (ox, 0.0, top - HURDLE_HALF_Z)
 
+    def edges(self):
+        """Obstacle edge x positions in course order: hurdle front and back faces, the step edge,
+        or both gap lips; empty on flat."""
+        ox = float(self.cfg.obstacle_x)
+        if self.kind == "hurdle":
+            half = float(self.cfg.hurdle_length) / 2
+            return [ox - half, ox + half]
+        if self.kind == "step":
+            return [ox]
+        if self.kind == "gap":
+            return [ox, ox + float(self.gap)]
+        return []
+
+    def obstacle_top(self) -> float:
+        """Height of the obstacle top: hurdle or step height; 0 for gaps and flat."""
+        return float(self.hurdle_h if self.kind == "hurdle" else self.step_h if self.kind == "step" else 0.0)
+
     def surface_height(self, x: float, fill_gap: bool = True) -> float:
         """Running-surface height at x (exact, from the geometry). With fill_gap the trench counts
         as surface level 0, so the height above ground stays meaningful while jumping a gap."""

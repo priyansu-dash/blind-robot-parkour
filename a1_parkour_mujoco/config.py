@@ -107,6 +107,12 @@ class ObsConfig:
     lin_vel_scale: float  = 2.0
     clip_obs: float       = 100.0
 
+    # Phase 5 (segment A): privileged critic. The critic (training only) also receives
+    # env.PRIVILEGED_DIM values the actor does not see: terrain type and size, distances to the
+    # obstacle edges, curriculum level, true base velocity and height, foot contacts and edge
+    # mask, friction, mass offset, motor strength, take-off prior weight and phase. Off by default.
+    privileged_critic: bool = False
+
     # Observation noise
     add_noise: bool = True
     noise_level: float = 1.0
@@ -432,6 +438,8 @@ class PolicyConfig:
     std_cap_start: float = 0.0
     std_cap_end: float = 0.0
     std_cap_iters: int = 1000
+    # Critic input size; 0 = same as the actor's (no privileged critic inputs).
+    critic_obs_dim: int = 0
 
 
 @dataclass

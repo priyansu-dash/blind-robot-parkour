@@ -114,6 +114,9 @@ def get_args() -> argparse.Namespace:
                    help="Left/right hip-abduction symmetry penalty weight (e.g. -4; default off)")
     p.add_argument("--skill_obs", action="store_true",
                    help="Terrain: append the privileged obstacle-skill vector (walk/climb/jump, distance, size)")
+    p.add_argument("--privileged_critic", action="store_true",
+                   help="Segment A: the critic also sees training-only state (terrain, edge distances, true "
+                        "velocity, contacts, randomization); a warm-start critic is widened with zero columns")
     p.add_argument("--no_stall_terminate", action="store_true",
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
@@ -231,6 +234,8 @@ def train(args: argparse.Namespace):
             env_cfg.terrain.stall_terminate = False
     elif args.terrain_reward:
         raise SystemExit("--terrain_reward requires --terrain")
+    if args.privileged_critic:
+        env_cfg.obs.privileged_critic = True
     if args.height_scan:
         env_cfg.height_scan.enabled = True
         env_cfg.height_scan.update_every = args.height_scan_update_every

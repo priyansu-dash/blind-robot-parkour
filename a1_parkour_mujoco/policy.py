@@ -85,6 +85,7 @@ class ActorCritic(nn.Module):
         critic_hidden_dims: Tuple[int, ...] = (512, 256, 128),
         activation: str = "elu",
         init_noise_std: float = 1.0,
+        critic_obs_dim: int = 0,
         **training_only_config,
     ):
         # Saved checkpoints store the whole PolicyConfig (including training-only fields such as
@@ -93,7 +94,8 @@ class ActorCritic(nn.Module):
         act = get_activation(activation)
 
         self.actor  = build_mlp(obs_dim, actor_hidden_dims,  action_dim, act)
-        self.critic = build_mlp(obs_dim, critic_hidden_dims, 1,          act)
+        # Privileged critic: its input is the actor observation followed by training-only values.
+        self.critic = build_mlp(int(critic_obs_dim) or obs_dim, critic_hidden_dims, 1, act)
 
         # Learnable log-std (one per action dim)
         self.log_std = nn.Parameter(

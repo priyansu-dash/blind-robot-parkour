@@ -67,7 +67,10 @@ class OnPolicyRunner:
         os.makedirs(self.log_dir, exist_ok=True)
         self._save_configs()
 
-        # Build actor-critic
+        # Build actor-critic. With the privileged critic the critic input is the actor observation
+        # followed by env.critic_extra_dim training-only values (recorded in the policy config).
+        self.priv_dim = int(getattr(env, "critic_extra_dim", 0) or 0)
+        train_cfg.policy.critic_obs_dim = env.obs_dim + self.priv_dim if self.priv_dim else 0
         self.actor_critic = ActorCritic(
             obs_dim            = env.obs_dim,
             action_dim         = env.action_dim,
@@ -75,6 +78,7 @@ class OnPolicyRunner:
             critic_hidden_dims = train_cfg.policy.critic_hidden_dims,
             activation         = train_cfg.policy.activation,
             init_noise_std     = train_cfg.policy.init_noise_std,
+            critic_obs_dim     = train_cfg.policy.critic_obs_dim,
         ).to(device)
 
         # Build PPO
@@ -101,6 +105,7 @@ class OnPolicyRunner:
             num_steps_per_env= ppo_cfg.num_steps_per_env,
             obs_dim          = env.obs_dim,
             action_dim       = env.action_dim,
+            critic_obs_dim   = train_cfg.policy.critic_obs_dim,
         )
 
         # CSV log
@@ -139,13 +144,22 @@ class OnPolicyRunner:
     # Public API
     # ------------------------------------------------------------------
 
+    def _critic_obs(self, obs: torch.Tensor) -> torch.Tensor:
+        """Critic input for the current states: obs, plus the privileged values when enabled."""
+        if not self.priv_dim:
+            return obs
+        extra = torch.tensor(self.env.last_critic_extra, dtype=torch.float32, device=self.device)
+        return torch.cat([obs, extra], dim=1)
+
     def learn(self, max_iterations: Optional[int] = None):
         """Main training loop."""
         if max_iterations is None:
             max_iterations = self.cfg.ppo.max_iterations
 
+        self._push_runtime()
         obs_np = self.env.reset()
         obs    = torch.tensor(obs_np, dtype=torch.float32, device=self.device)
+        cobs   = self._critic_obs(obs)
 
         print(f"\n{'='*60}")
         print(f" Training: {self.cfg.ppo.experiment_name}")
@@ -172,18 +186,21 @@ class OnPolicyRunner:
             iter_start = time.time()
 
             # ── Collect rollout ──────────────────────────────────────
+            if iteration > self.current_iter:
+                self._push_runtime()
             self.actor_critic.eval()
             rollout_rew_sum = 0.0
             term_sums: dict = {}
             diag_sums = {k: 0.0 for k in diag_keys}
             failure_goals: list = []
             for step in range(self.cfg.ppo.num_steps_per_env):
-                actions = self.ppo.act(obs, obs)          # teacher: obs == critic_obs
+                actions = self.ppo.act(obs, cobs)         # cobs is obs unless the critic is privileged
                 actions_np = actions.cpu().numpy()
 
                 obs_np, rew_np, done_np, infos = self.env.step(actions_np)
 
                 obs_next = torch.tensor(obs_np, dtype=torch.float32, device=self.device)
+                cobs_next = self._critic_obs(obs_next)
                 rew      = torch.tensor(rew_np, dtype=torch.float32, device=self.device)
                 done     = torch.tensor(done_np, dtype=torch.bool,   device=self.device)
                 timeout  = torch.tensor(
@@ -200,6 +217,8 @@ class OnPolicyRunner:
                         t_obs = infos[idx.item()].get("terminal_observation", None)
                         if t_obs is None:
                             t_obs = obs_np[idx.item()]
+                        if self.priv_dim:
+                            t_obs = np.concatenate([t_obs, infos[idx.item()]["terminal_critic_extra"]])
                         terminal_obs_list.append(t_obs)
                     t_obs_tensor = torch.tensor(
                         np.stack(terminal_obs_list, axis=0),
@@ -209,7 +228,8 @@ class OnPolicyRunner:
                         t_vals = self.actor_critic.evaluate(t_obs_tensor).squeeze(-1)
                     terminal_values[timeout_indices] = t_vals
 
-                self.ppo.record_transition(obs, rew, done, timeout, terminal_values)
+                self.ppo.record_transition(obs, rew, done, timeout, terminal_values,
+                                           critic_obs=cobs if self.priv_dim else None)
 
                 ep_rew_buf += rew
                 ep_len_buf += 1
@@ -253,10 +273,10 @@ class OnPolicyRunner:
                     ep_rew_buf[done_ids] = 0.0
                     ep_len_buf[done_ids] = 0
 
-                obs = obs_next
+                obs, cobs = obs_next, cobs_next
 
             # ── Compute returns and update ───────────────────────────
-            self.ppo.compute_returns(obs)
+            self.ppo.compute_returns(cobs)
             self.actor_critic.train()
             loss_info = self.ppo.update()
             self._apply_std_cap(self.route_updates + 1)
@@ -463,12 +483,24 @@ class OnPolicyRunner:
         ckpt = torch.load(path, map_location=self.device)
         state = ckpt["actor_critic"]
         old_in = state["actor.0.weight"].shape[1]
-        if old_in != self.env.obs_dim:
+        old_cin = state["critic.0.weight"].shape[1]
+        new_cin = self.actor_critic.critic[0].weight.shape[1]
+        if old_in != self.env.obs_dim or old_cin != new_cin:
             state = widen_input_state_dict(state, self.actor_critic)
-            print(f"  [OK] Widened input layers {old_in} -> {self.env.obs_dim} (new columns zero)")
+            print(f"  [OK] Widened input layers: actor {old_in} -> {self.env.obs_dim}, "
+                  f"critic {old_cin} -> {new_cin} (new columns zero)")
         self.actor_critic.load_state_dict(state)
         self._apply_std_cap(0)
         print(f"  [OK] Initialised actor-critic weights from {path} (fresh optimizer, iter 0)")
+
+    def runtime_values(self) -> dict:
+        """Trainer-side values pushed to the environments before every rollout (segments B-D)."""
+        return {}
+
+    def _push_runtime(self):
+        values = self.runtime_values()
+        if values and hasattr(self.env, "set_runtime"):
+            self.env.set_runtime(**values)
 
     def std_cap(self, updates: int) -> float:
         """Current action-std cap (0.0 = disabled)."""

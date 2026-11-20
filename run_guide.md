@@ -712,3 +712,39 @@ python make_comparison_videos.py terrain --type hurdle --level 9 --seed 40000 \
 ```
 
 Paste the step 2 output (both tables), step 3 and step 4 back. The step 2 table becomes the reference that every later phase is compared against.
+
+### 8.2 Segment A: new baseline at 256 environments, with and without the privileged critic
+
+Revised phase order: handoff §22. `--privileged_critic` gives the critic (training only) 25 extra values, listed in the `critic_extra` docstring in `env.py`:
+- terrain type and size, distances to the first and last edge, curriculum level;
+- true body-frame velocity, height above the surface, foot contacts and the foot edge mask;
+- friction, mass offset and motor strength;
+- two take-off prior slots for segment D.
+
+The actor is unchanged. When warm-starting from s44/650, the critic's first layer gets zero columns for the new inputs, so the starting value function is identical (tested). The saved `policy_config.critic_obs_dim` lets every evaluator load these checkpoints unchanged. The overhead is about 4 % per update.
+
+Shared settings (paste after the §8 setup block):
+```bash
+A_COMMON="--waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+  --terrain_reward --no_stall_terminate --swing_per_leg --stumble_calf --posture_reward --posture_v2 \
+  --front_brace 0.2 --skill_obs --rear_lift_scale 1.4 --hind_clearance 1.0 --posture_roll -20 --hip_sym -4 \
+  --desired_kl 0.005 --std_cap 1.0 0.5 600 --terrain_weights 0.2 0.3 0.25 0.25 --terrain_initial_level 4 \
+  --init_from $BEST --cmd_range 0.5 0.8 --max_iter 800 --save_interval 50 \
+  --num_envs 256 --num_workers 24 --torch_threads 4"
+```
+
+**Train** (4 runs, one after another, because each uses all cores; about 1.25 s per update, about 17 min per run, about 70 min in total):
+```bash
+for s in 42 43; do
+  python train.py $A_COMMON --seed $s --experiment a1_A0_base_s$s
+  python train.py $A_COMMON --privileged_critic --seed $s --experiment a1_A1_priv_s$s
+done
+```
+To check progress: `tail -n 2 logs/a1_A*_s*/*/training_log.csv`. In the log, compare `value_loss` between the arms; the privileged critic should be lower. Per-type levels are logged as `terrain_*_level`.
+
+**Watch a run while it trains, or the result** (window; any checkpoint):
+```bash
+python viz_height_scan.py --course hurdle --level 6 --checkpoint logs/a1_A1_priv_s42/<run>/ckpt_000400.pt
+```
+
+After training, tell me. I run selection (seeds 30000+), confirmation with jump metrics (40000+) and the flat route suite, and pick the A winner. That winner is the warm start and control for segment B.

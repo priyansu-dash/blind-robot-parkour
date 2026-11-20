@@ -796,3 +796,24 @@ Success by level, best policy:
 4. **Gap failures are falls into the trench at the obstacle** (L6+: 38–40 of 40). The robot walks in at 0.14–0.20 m/s.
 
 **Next.** Phase-5.2 (privileged critic), then Phase-5.3. Given 21.2, Phase-5.4 (run-up speed) is the most important change. Every later arm must also report the flat route suite, because it is the regression check that the best policy fails.
+
+## 22. Revised phase order (20 November)
+
+The §19 order was written before any measurement. The Phase-5.1 reference (§21) changes it in four ways:
+1. Speed is the main bottleneck, and it comes from training, not from the hardware.
+2. The gait generator already scales stride (`clip(cmd/0.5, 0.6, 2.5)`) and step frequency (3 → 4.5 Hz) with the command.
+3. There are no jumps yet.
+4. The move to 256 environments needs a new control run anyway.
+
+| new | from §19 | content |
+|---|---|---|
+| A | 5.2 + scale | New baseline at 256 environments, with and without the privileged critic (warm start s44/650) |
+| B | 5.4 (trimmed) | Speed and flat regression: command range tied to obstacle level, flat sprint episodes, speed cap raised by a tracking test, `posture_residual` limited to obstacle episodes |
+| C | 5.3 + gap curriculum | Edge penalty and obstacle-zone penalty relief (ramped in); separate arm: gap demotion fix |
+| D | 5.6 | Take-off prior with a scheduled fade, after an open-loop search of the motion |
+| E | 5.7 (+5.5 only if B fails) | Gait-generator fade in the obstacle zone; frequency and stride actions only if 1.5 m/s is not reachable by command |
+| F | 5.8 rewards | Gap rewards (progress past the far lip, peak height) |
+| G | 5.9 | Adaptive per-type curriculum |
+| H | 5.10 | Gate (30000+ selection, 40000+ confirmation, 50000+ once) |
+
+**Every phase reports the reference table (`eval_terrain.py` with jump metrics) and the flat route suite.** Commands: `run_guide.md` §8.2 onward.

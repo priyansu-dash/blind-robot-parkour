@@ -541,6 +541,11 @@ class PPOConfig:
     """PPO algorithm hyper-parameters — mirrors LeggedRobotCfgPPO."""
     # Collection
     num_steps_per_env: int  = 24        # rollout horizon (policy steps)
+    # B5 (22 Nov): bootstrap the value at a successful course end like at a timeout. Without it a
+    # success is terminal: it ends the stream of non-negative per-step reward (alive 3.0/s), so
+    # finishing is worth less than walking slowly, most of all at low speed commands
+    # (phase_5_plus/B_run_up_speed.md section 8).
+    success_bootstrap: bool = False
     # Optimisation
     num_learning_epochs: int  = 5
     num_mini_batches: int     = 4

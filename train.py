@@ -175,6 +175,9 @@ def get_args() -> argparse.Namespace:
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
                    help="Critic warm-up: train only the value function (actor and action std frozen)")
+    p.add_argument("--success_bootstrap", action="store_true",
+                   help="B5: bootstrap the value at a successful course end like at a timeout (no reward "
+                        "for walking slowly to stretch the episode)")
     p.add_argument("--desired_kl", type=float, default=None, help="Override the adaptive-LR KL target (default 0.02)")
     p.add_argument("--legacy_collision", action="store_true",
                    help="Count calf end-cap ground contact as collision (pre-iteration-2 behaviour)")
@@ -436,6 +439,7 @@ def train(args: argparse.Namespace):
         train_cfg.ppo.entropy_coef = args.entropy_coef
     if args.desired_kl is not None:
         train_cfg.ppo.desired_kl = args.desired_kl
+    train_cfg.ppo.success_bootstrap = bool(args.success_bootstrap)
     if args.save_interval is not None:
         train_cfg.ppo.save_interval = args.save_interval
     if args.std_cap is not None:

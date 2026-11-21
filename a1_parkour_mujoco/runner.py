@@ -273,7 +273,7 @@ class OnPolicyRunner:
                 rew      = torch.tensor(rew_np, dtype=torch.float32, device=self.device)
                 done     = torch.tensor(done_np, dtype=torch.bool,   device=self.device)
                 timeout  = torch.tensor(
-                    [info.get("timeout", False) for info in infos],
+                    self.bootstrap_mask(infos, bool(getattr(self.cfg.ppo, "success_bootstrap", False))),
                     dtype=torch.bool, device=self.device,
                 )
 
@@ -634,6 +634,14 @@ class OnPolicyRunner:
         if updates >= end:
             return 0.0
         return 0.5 * (1.0 + math.cos(math.pi * (updates - start) / (end - start)))
+
+    @staticmethod
+    def bootstrap_mask(infos, success_bootstrap: bool = False) -> list:
+        """Environments whose value is bootstrapped at the end of this step: timeouts, plus
+        successful course ends when success_bootstrap is on (B5). Falls stay terminal."""
+        return [bool(info.get("timeout", False))
+                or (success_bootstrap and bool(info.get("success", False)) and not info.get("fell", False))
+                for info in infos]
 
     @staticmethod
     def ramp_weight(updates: int, start: int, end: int) -> float:

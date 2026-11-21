@@ -133,6 +133,28 @@ class TestSpeedGate(unittest.TestCase):
         self.assertEqual(r.speed_cap, 1.5)
 
 
+class TestSuccessBootstrap(unittest.TestCase):
+    def test_mask(self):
+        infos = [{"timeout": True}, {"success": True}, {"fell": True}, {}, {"success": True, "fell": True}]
+        self.assertEqual(OnPolicyRunner.bootstrap_mask(infos), [True, False, False, False, False])
+        self.assertEqual(OnPolicyRunner.bootstrap_mask(infos, True), [True, True, False, False, False])
+
+    @unittest.skipUnless(os.path.exists(BEST), "best checkpoint not available")
+    def test_flag_reaches_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.run([sys.executable, "train.py", "--waypoints", "--random_routes", "--no_route_curriculum",
+                                  "--route_level", "1.0", "--height_scan", "--terrain", "--terrain_reward",
+                                  "--skill_obs", "--swing_per_leg", "--init_from", BEST, "--num_envs", "4",
+                                  "--num_workers", "2", "--max_iter", "2", "--success_bootstrap",
+                                  "--experiment", "smoke", "--log_dir", tmp],
+                                 capture_output=True, text=True, timeout=600)
+            self.assertEqual(out.returncode, 0, out.stdout[-2000:] + out.stderr[-2000:])
+            run = sorted(glob.glob(os.path.join(tmp, "smoke", "*")))[0]
+            ck = torch.load(os.path.join(run, "ckpt_000001.pt"), map_location="cpu", weights_only=False)
+            self.assertIn("success_bootstrap", open(os.path.join(run, "config.json")).read())
+            self.assertIn('"success_bootstrap": true', open(os.path.join(run, "config.json")).read())
+
+
 class TestWidenedLevelCommands(unittest.TestCase):
     def test_lower_end_kept(self):
         for widen, lo_expected in ((False, 0.5 + 0.5 * (1.5 - 0.8)), (True, 0.5)):

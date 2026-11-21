@@ -141,6 +141,13 @@ class CommandConfig:
     speed_gate_step: float = 0.1
     speed_gate_ratio: float = 0.85
     speed_gate_episodes: int = 100
+    # Relative gate (fix, 22 Nov): the absolute ratio above is measured on noisy training rollouts
+    # over whole episodes and curved routes, which caps it near 0.6 even for a policy that tracks
+    # 1.0 m/s (phase_5_plus/B_run_up_speed.md). With speed_gate_relative, only steady-state steps
+    # count (after the first second, more than 0.6 m from the active goal), and the gate opens when
+    # the sprint ratio reaches speed_gate_ratio times the same ratio of ordinary flat episodes in
+    # the same rollouts (same noise, same kind of routes).
+    speed_gate_relative: bool = False
 
 
 @dataclass

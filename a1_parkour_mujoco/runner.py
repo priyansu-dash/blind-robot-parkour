@@ -203,6 +203,7 @@ class OnPolicyRunner:
         self.speed_cap = float(cc.speed_gate_start) if self.speed_gate_on else 0.0
         self.speed_cap_max = max(float(getattr(cc, "level_top", 0.0)), float(getattr(cc, "sprint_top", 0.0)))
         self.sprint_ratios: list = []
+        self.ref_ratios: list = []
         # Segment G: adaptive per-type level windows.
         self.adaptive = (AdaptiveLevels(self.env_cfg.terrain)
                          if getattr(self.env_cfg.terrain, "adaptive_levels", False) else None)
@@ -335,6 +336,9 @@ class OnPolicyRunner:
                         if 'sprint_track_ratio' in info:
                             self.sprint_ratios.append(float(info['sprint_track_ratio']))
                             self.sprint_ratios = self.sprint_ratios[-1000:]
+                        if 'ref_track_ratio' in info:
+                            self.ref_ratios.append(float(info['ref_track_ratio']))
+                            self.ref_ratios = self.ref_ratios[-1000:]
                         if 'terrain_type' in info:
                             ep_terrain_completed.append((info['terrain_type'], int(info['terrain_level']),
                                                          bool(info['terrain_crossed'])))
@@ -476,6 +480,9 @@ class OnPolicyRunner:
                 log_row['speed_cap'] = self.speed_cap
                 log_row['sprint_track_ratio'] = (round(float(np.mean(self.sprint_ratios[-100:])), 4)
                                                  if self.sprint_ratios else None)
+                if getattr(self.env_cfg.command, "speed_gate_relative", False):
+                    log_row['ref_track_ratio'] = (round(float(np.mean(self.ref_ratios[-100:])), 4)
+                                                  if self.ref_ratios else None)
 
             self._write_csv(log_row)
 
@@ -643,6 +650,11 @@ class OnPolicyRunner:
         if not self.speed_gate_on or len(self.sprint_ratios) < n or self.speed_cap >= self.speed_cap_max:
             return
         ratio = float(np.mean(self.sprint_ratios[-n:]))
+        if getattr(cc, "speed_gate_relative", False):
+            refs = getattr(self, "ref_ratios", [])
+            if len(refs) < n:
+                return
+            ratio = ratio / max(1e-6, float(np.mean(refs[-n:])))
         if ratio >= float(cc.speed_gate_ratio):
             old = self.speed_cap
             self.speed_cap = round(min(self.speed_cap_max, self.speed_cap + float(cc.speed_gate_step)), 3)

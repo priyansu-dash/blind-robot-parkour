@@ -125,6 +125,9 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--speed_gate", type=float, nargs=4, default=None, metavar=("START", "STEP", "RATIO", "EPISODES"),
                    help="Segment B: cap the extended commands at START m/s; raise by STEP when the last "
                         "EPISODES sprint episodes track at least RATIO of their command (needs --sprint)")
+    p.add_argument("--speed_gate_relative", action="store_true",
+                   help="Speed gate fix: steady-state steps only, RATIO relative to ordinary flat episodes "
+                        "(e.g. --speed_gate 1.0 0.1 0.9 100 --speed_gate_relative)")
     p.add_argument("--posture_residual_scope", choices=("all", "obstacle"), default=None,
                    help="Segment B: apply the posture residual penalty in all episodes (default) or only "
                         "in obstacle episodes")
@@ -303,6 +306,9 @@ def train(args: argparse.Namespace):
         c = env_cfg.command
         c.speed_gate_start, c.speed_gate_step = float(start), float(step)
         c.speed_gate_ratio, c.speed_gate_episodes = float(ratio), int(episodes)
+        c.speed_gate_relative = bool(args.speed_gate_relative)
+    if args.speed_gate_relative and args.speed_gate is None:
+        raise SystemExit("--speed_gate_relative needs --speed_gate")
     if args.posture_residual_scope is not None:
         env_cfg.terrain.posture_residual_scope = args.posture_residual_scope
     seg_c = (args.edge_penalty, args.penalty_ramp, args.zone_relief, args.zone_energy)

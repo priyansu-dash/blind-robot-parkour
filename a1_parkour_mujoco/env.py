@@ -614,10 +614,14 @@ class A1FlatEnv:
         if self.cfg.waypoint.enabled:
             fwd_vel = float(np.dot(lin_vel_world[:2], transition_direction))
 
-        if getattr(self, "_ep_sprint", False):
-            # Sprint tracking test (runner speed gate): mean of min(v, cmd) / cmd over the episode.
-            self._track_sum += min(fwd_vel, transition_cmd) / max(transition_cmd, 1e-6)
-            self._track_n += 1
+        relative = bool(getattr(self.cfg.command, "speed_gate_relative", False))
+        if getattr(self, "_ep_sprint", False) or (relative and getattr(self, "_ep_track_ref", False)):
+            # Sprint tracking test (runner speed gate): mean of min(v, cmd) / cmd over the episode;
+            # relative gate: steady-state steps only (after 1 s, > 0.6 m from the active goal).
+            if not relative or (self._episode_steps * self.policy_dt >= 1.0
+                                and self._goal_distance() > 0.6):
+                self._track_sum += min(fwd_vel, transition_cmd) / max(transition_cmd, 1e-6)
+                self._track_n += 1
         info = {
             "reward_breakdown": rew_dict,
             "success": success,
@@ -637,8 +641,11 @@ class A1FlatEnv:
         }
         if self._terrain is not None:
             info.update(self._terrain.info())
-        if done and getattr(self, "_ep_sprint", False):
-            info["sprint_track_ratio"] = self._track_sum / max(1, self._track_n)
+        if done and self._track_n > 0:
+            if getattr(self, "_ep_sprint", False):
+                info["sprint_track_ratio"] = self._track_sum / self._track_n
+            elif getattr(self, "_ep_track_ref", False):
+                info["ref_track_ratio"] = self._track_sum / self._track_n
 
         return obs, float(reward), bool(done), info
 
@@ -1228,6 +1235,7 @@ class A1FlatEnv:
         c = self.cfg.command
         self._ep_cmd_range = None
         self._ep_sprint = False
+        self._ep_track_ref = False
         self._track_sum, self._track_n = 0.0, 0
         level_top = float(getattr(c, "level_top", 0.0))
         sprint_frac = float(getattr(c, "sprint_frac", 0.0))
@@ -1243,6 +1251,8 @@ class A1FlatEnv:
         elif sprint_frac > 0.0 and np.random.uniform() < sprint_frac:
             lo, hi = hi0, float(c.sprint_top)
             self._ep_sprint = True
+        elif sprint_frac > 0.0:
+            self._ep_track_ref = True           # ordinary flat episode: reference for the relative gate
         cap = float(self._runtime.get("speed_cap", 0.0))
         if cap > 0.0:
             hi = min(hi, max(cap, hi0))

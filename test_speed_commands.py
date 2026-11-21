@@ -133,6 +133,58 @@ class TestSpeedGate(unittest.TestCase):
         self.assertEqual(r.speed_cap, 1.5)
 
 
+class TestRelativeGate(unittest.TestCase):
+    def runner(self):
+        r = OnPolicyRunner.__new__(OnPolicyRunner)
+        r.env_cfg = A1EnvConfig()
+        c = r.env_cfg.command
+        c.speed_gate_start, c.speed_gate_step, c.speed_gate_ratio, c.speed_gate_episodes = 1.0, 0.1, 0.9, 10
+        c.speed_gate_relative = True
+        r.speed_gate_on, r.speed_cap, r.speed_cap_max = True, 1.0, 2.0
+        r.sprint_ratios, r.ref_ratios = [], []
+        return r
+
+    def test_relative_to_reference(self):
+        r = self.runner()
+        r.sprint_ratios = [0.6] * 10
+        r._update_speed_gate(0)
+        self.assertEqual(r.speed_cap, 1.0)              # no reference episodes yet
+        r.ref_ratios = [0.7] * 10
+        r._update_speed_gate(1)                         # 0.6 / 0.7 = 0.857 < 0.9
+        self.assertEqual(r.speed_cap, 1.0)
+        r.sprint_ratios = [0.65] * 10                   # 0.929 >= 0.9
+        r._update_speed_gate(2)
+        self.assertEqual(r.speed_cap, 1.1)
+        self.assertEqual(r.sprint_ratios, [])
+        self.assertEqual(len(r.ref_ratios), 10)         # the reference is kept
+
+    def test_steady_state_steps_only(self):
+        env = make_env(sprint_frac=0.5, sprint_top=1.5, speed_gate_relative=True)
+        np.random.seed(0)
+        env.reset()
+        env._ep_sprint, env._ep_track_ref = False, True
+        for _ in range(int(0.9 / env.policy_dt)):
+            env.step(np.zeros(12))
+        self.assertEqual(env._track_n, 0)               # first second skipped
+        for _ in range(int(0.4 / env.policy_dt)):
+            env.step(np.zeros(12))
+        self.assertGreater(env._track_n, 0)
+
+    def test_reference_flag(self):
+        env = make_env(sprint_frac=0.5, sprint_top=1.5, speed_gate_relative=True)
+        np.random.seed(1)
+        flags = []
+        for _ in range(40):
+            env.reset()
+            flags.append((env._ep_sprint, env._ep_track_ref))
+        self.assertIn((True, False), flags)
+        self.assertIn((False, True), flags)
+        self.assertNotIn((True, True), flags)
+        hurdle = make_env("hurdle", 3, sprint_frac=0.5, sprint_top=1.5, speed_gate_relative=True)
+        hurdle.reset()
+        self.assertFalse(hurdle._ep_track_ref)
+
+
 class TestEvaluationDefaults(unittest.TestCase):
     @unittest.skipUnless(os.path.exists(BEST), "best checkpoint not available")
     def test_load_turns_training_commands_off(self):

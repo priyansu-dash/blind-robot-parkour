@@ -1248,6 +1248,8 @@ class A1FlatEnv:
             if level_top > 0.0:
                 f = t.level / max(1, t.cfg.num_levels - 1)
                 lo, hi = lo0 + 0.5 * f * (level_top - hi0), hi0 + f * (level_top - hi0)
+                if getattr(c, "level_cmd_widen", False):
+                    lo = lo0
         elif sprint_frac > 0.0 and np.random.uniform() < sprint_frac:
             lo, hi = hi0, float(c.sprint_top)
             self._ep_sprint = True

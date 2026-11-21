@@ -131,6 +131,10 @@ class CommandConfig:
     # level_top > 0: obstacle episodes at level l (fraction f = l / (levels - 1)) draw commands from
     #   [lo + f (level_top - hi) / 2, hi + f (level_top - hi)], e.g. 0.5-0.8 at L0 to 0.85-1.5 at L9.
     level_top: float = 0.0
+    # Widened variant (fix, 22 Nov): the lower end stays at lo, so obstacle episodes draw from
+    # [lo, hi + f (level_top - hi)]. With the shifted range, B3 policies trained at levels 8-9
+    # rarely saw commands near 0.5 m/s and stalled at them (phase_5_plus/B_run_up_speed.md).
+    level_cmd_widen: bool = False
     # sprint_frac > 0: that fraction of flat episodes draws commands from [hi, sprint_top].
     sprint_frac: float = 0.0
     sprint_top: float = 0.0

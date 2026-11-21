@@ -125,6 +125,8 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--speed_gate", type=float, nargs=4, default=None, metavar=("START", "STEP", "RATIO", "EPISODES"),
                    help="Segment B: cap the extended commands at START m/s; raise by STEP when the last "
                         "EPISODES sprint episodes track at least RATIO of their command (needs --sprint)")
+    p.add_argument("--level_cmd_widen", action="store_true",
+                   help="Level-tied commands keep the lower end of --cmd_range: [lo, hi + f(TOP - hi)]")
     p.add_argument("--speed_gate_relative", action="store_true",
                    help="Speed gate fix: steady-state steps only, RATIO relative to ordinary flat episodes "
                         "(e.g. --speed_gate 1.0 0.1 0.9 100 --speed_gate_relative)")
@@ -292,6 +294,7 @@ def train(args: argparse.Namespace):
         if not args.terrain or args.level_cmd <= env_cfg.command.lin_vel_x_range[1]:
             raise SystemExit("--level_cmd needs --terrain and TOP above the command maximum")
         env_cfg.command.level_top = float(args.level_cmd)
+        env_cfg.command.level_cmd_widen = bool(args.level_cmd_widen)
     if args.sprint is not None:
         frac, top = args.sprint
         if not 0 < frac < 1 or top <= env_cfg.command.lin_vel_x_range[1]:
@@ -307,6 +310,8 @@ def train(args: argparse.Namespace):
         c.speed_gate_start, c.speed_gate_step = float(start), float(step)
         c.speed_gate_ratio, c.speed_gate_episodes = float(ratio), int(episodes)
         c.speed_gate_relative = bool(args.speed_gate_relative)
+    if args.level_cmd_widen and args.level_cmd is None:
+        raise SystemExit("--level_cmd_widen needs --level_cmd")
     if args.speed_gate_relative and args.speed_gate is None:
         raise SystemExit("--speed_gate_relative needs --speed_gate")
     if args.posture_residual_scope is not None:

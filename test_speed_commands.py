@@ -133,6 +133,17 @@ class TestSpeedGate(unittest.TestCase):
         self.assertEqual(r.speed_cap, 1.5)
 
 
+class TestWidenedLevelCommands(unittest.TestCase):
+    def test_lower_end_kept(self):
+        for widen, lo_expected in ((False, 0.5 + 0.5 * (1.5 - 0.8)), (True, 0.5)):
+            env = make_env("hurdle", 9, level_top=1.5, level_cmd_widen=widen)
+            np.random.seed(0)
+            env.reset()
+            lo, hi = env._ep_cmd_range
+            self.assertAlmostEqual(lo, lo_expected, 6)
+            self.assertAlmostEqual(hi, 1.5, 6)
+
+
 class TestRelativeGate(unittest.TestCase):
     def runner(self):
         r = OnPolicyRunner.__new__(OnPolicyRunner)

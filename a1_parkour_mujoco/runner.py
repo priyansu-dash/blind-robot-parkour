@@ -31,6 +31,63 @@ from .ppo import PPO
 from .vec_env import VecA1FlatEnv
 
 
+
+class AdaptiveLevels:
+    """Segment G: per-type level windows that widen only while success holds.
+
+    Simplified from DORAEMON (Tiboni et al., 2024): for each obstacle type the runner keeps a top
+    level; environments draw levels from a window under it (terrain.sample_window_level). The top
+    rises by one when the cross rate of recent episodes at the top level reaches `up`, drops by one
+    below `down`, needs `min_n` episodes at that level for a decision, and changes at most once per
+    `cooldown` updates (trust region). Episodes are counted from the last change on.
+    """
+
+    TYPES = ("hurdle", "step", "gap")
+
+    def __init__(self, tcfg):
+        start = int(tcfg.initial_level)
+        self.top = {k: start for k in self.TYPES}
+        self.max_level = int(tcfg.num_levels) - 1
+        self.up, self.down = float(tcfg.adaptive_up), float(tcfg.adaptive_down)
+        self.min_n, self.cooldown = int(tcfg.adaptive_min_n), int(tcfg.adaptive_cooldown)
+        self.rows = {k: [] for k in self.TYPES}            # crossed flags at the top level
+        self.last_change = {k: -10 ** 9 for k in self.TYPES}
+
+    def runtime(self) -> dict:
+        return {f"lvl_top_{k}": float(v) for k, v in self.top.items()}
+
+    def add(self, kind: str, level: int, crossed: bool):
+        if kind in self.top and level == self.top[kind]:
+            self.rows[kind].append(bool(crossed))
+
+    def update(self, iteration: int) -> list:
+        """Apply the rule; returns [(type, old, new)] for the types that changed."""
+        changes = []
+        for k in self.TYPES:
+            rows = self.rows[k]
+            if len(rows) < self.min_n or iteration - self.last_change[k] < self.cooldown:
+                continue
+            rate = sum(rows) / len(rows)
+            old = self.top[k]
+            if rate >= self.up and old < self.max_level:
+                self.top[k] = old + 1
+            elif rate < self.down and old > 0:
+                self.top[k] = old - 1
+            else:
+                if len(rows) > 4 * self.min_n:       # keep a sliding window
+                    del rows[: len(rows) - 4 * self.min_n]
+                continue
+            self.rows[k] = []
+            self.last_change[k] = iteration
+            changes.append((k, old, self.top[k]))
+        return changes
+
+    def state(self) -> dict:
+        return {"top": dict(self.top)}
+
+    def load(self, state: dict):
+        self.top.update({k: int(v) for k, v in state.get("top", {}).items()})
+
 class OnPolicyRunner:
     """
     Training runner for the teacher policy.
@@ -146,6 +203,9 @@ class OnPolicyRunner:
         self.speed_cap = float(cc.speed_gate_start) if self.speed_gate_on else 0.0
         self.speed_cap_max = max(float(getattr(cc, "level_top", 0.0)), float(getattr(cc, "sprint_top", 0.0)))
         self.sprint_ratios: list = []
+        # Segment G: adaptive per-type level windows.
+        self.adaptive = (AdaptiveLevels(self.env_cfg.terrain)
+                         if getattr(self.env_cfg.terrain, "adaptive_levels", False) else None)
 
     # ------------------------------------------------------------------
     # Public API
@@ -278,6 +338,9 @@ class OnPolicyRunner:
                         if 'terrain_type' in info:
                             ep_terrain_completed.append((info['terrain_type'], int(info['terrain_level']),
                                                          bool(info['terrain_crossed'])))
+                            if self.adaptive is not None:
+                                self.adaptive.add(info['terrain_type'], int(info['terrain_level']),
+                                                  bool(info['terrain_crossed']))
                         if outcome != 'success':
                             failure_goals.append(int(info.get('active_goal', 0)))
                     ep_rew_buf[done_ids] = 0.0
@@ -291,6 +354,9 @@ class OnPolicyRunner:
             loss_info = self.ppo.update()
             self._apply_std_cap(self.route_updates + 1)
             self._update_speed_gate(iteration)
+            if self.adaptive is not None:
+                for kind, old, new in self.adaptive.update(iteration):
+                    print(f"\n>>> [LEVELS @ iter {iteration}] {kind} top level {old} -> {new}\n")
 
             # ── Curriculum update (Path 1) ───────────────────────────
             mean_tracking_rew = (
@@ -401,6 +467,11 @@ class OnPolicyRunner:
             if getattr(self.env_cfg.terrain, "takeoff_prior", False):
                 log_row['prior_weight'] = round(self.prior_weight(self.route_updates - 1,
                                                                   *self.env_cfg.terrain.prior_fade), 4)
+            if float(getattr(self.env_cfg.terrain, "cpg_fade", 0.0)) > 0.0:
+                log_row['cpg_fade_w'] = self.ramp_weight(self.route_updates - 1, *self.env_cfg.terrain.cpg_fade_sched)
+            if self.adaptive is not None:
+                for kind, top in self.adaptive.top.items():
+                    log_row[f'terrain_{kind}_top'] = top
             if self.speed_gate_on or getattr(self.env_cfg.command, "sprint_frac", 0.0) > 0:
                 log_row['speed_cap'] = self.speed_cap
                 log_row['sprint_track_ratio'] = (round(float(np.mean(self.sprint_ratios[-100:])), 4)
@@ -460,6 +531,10 @@ class OnPolicyRunner:
             # Prior weight in effect for this checkpoint's last update (evaluators replay it).
             "prior_weight":    (self.prior_weight(max(0, self.route_updates - 1), *self.env_cfg.terrain.prior_fade)
                                 if getattr(self.env_cfg.terrain, "takeoff_prior", False) else None),
+            # Segment E: fade weight in effect (evaluators replay it); segment G: level tops.
+            "cpg_fade_w":      (self.ramp_weight(max(0, self.route_updates - 1), *self.env_cfg.terrain.cpg_fade_sched)
+                                if float(getattr(self.env_cfg.terrain, "cpg_fade", 0.0)) > 0.0 else None),
+            "adaptive_levels": self.adaptive.state() if self.adaptive is not None else None,
             "rng_state": {
                 # Plain Python types so torch.load(weights_only=True) still works.
                 "numpy": [v.tolist() if isinstance(v, np.ndarray) else v for v in np.random.get_state()],
@@ -490,6 +565,9 @@ class OnPolicyRunner:
             self.route_level = float(ckpt["route_level"])
             self.env.set_route_level(self.route_level)
             print(f"  [OK] Restored route-curriculum level {self.route_level:.2f}")
+        if self.adaptive is not None and ckpt.get("adaptive_levels"):
+            self.adaptive.load(ckpt["adaptive_levels"])
+            print(f"  [OK] Restored adaptive level tops {self.adaptive.top}")
         if self.speed_gate_on and "speed_cap" in ckpt:
             self.speed_cap = float(ckpt["speed_cap"])
             print(f"  [OK] Restored speed cap {self.speed_cap:.2f} m/s")
@@ -526,6 +604,11 @@ class OnPolicyRunner:
             values["speed_cap"] = self.speed_cap
         if getattr(self.env_cfg.terrain, "takeoff_prior", False):
             values["prior_weight"] = self.prior_weight(self.route_updates, *self.env_cfg.terrain.prior_fade)
+        tcfg = self.env_cfg.terrain
+        if float(getattr(tcfg, "cpg_fade", 0.0)) > 0.0:
+            values["cpg_fade_w"] = self.ramp_weight(self.route_updates, *tcfg.cpg_fade_sched)
+        if getattr(self, "adaptive", None) is not None:
+            values.update(self.adaptive.runtime())
         ramp_iters = int(getattr(self.env_cfg.terrain, "penalty_ramp_iters", 0))
         if ramp_iters > 0:
             values["penalty_ramp"] = self.penalty_ramp(self.route_updates, ramp_iters)
@@ -540,6 +623,13 @@ class OnPolicyRunner:
         if updates >= end:
             return 0.0
         return 0.5 * (1.0 + math.cos(math.pi * (updates - start) / (end - start)))
+
+    @staticmethod
+    def ramp_weight(updates: int, start: int, end: int) -> float:
+        """Segment E schedule: 0 until `start` updates, linear to 1 at `end` (1 if end <= start)."""
+        if end <= start:
+            return 1.0
+        return round(min(1.0, max(0.0, (updates - start) / (end - start))), 4)
 
     @staticmethod
     def penalty_ramp(updates: int, ramp_iters: int) -> float:

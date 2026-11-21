@@ -72,6 +72,8 @@ def evaluate_job(job):
         # Segment D: replay the checkpoint's prior weight unless overridden (--prior_weight).
         w = job.get("prior_weight")
         env.set_runtime(prior_weight=float(w if w is not None else (ckpt.get("prior_weight") or 0.0)))
+    if ckpt.get("cpg_fade_w") is not None:              # segment E: replay the fade weight
+        env.set_runtime(cpg_fade_w=float(ckpt["cpg_fade_w"]))
     policy = None
     if not job["cpg"]:
         policy = ActorCritic(env.observation_space_dim, env.action_space_dim, **ckpt["policy_config"])

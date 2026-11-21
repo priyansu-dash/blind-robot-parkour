@@ -207,6 +207,8 @@ def make_env_and_policy(args):
         default = 1.0 if getattr(args, "prior_params", None) is not None else ((ckpt or {}).get("prior_weight") or 0.0)
         w = args.prior_weight if args.prior_weight is not None else default
         env.set_runtime(prior_weight=float(w))
+    if (ckpt or {}).get("cpg_fade_w") is not None:       # segment E: replay the fade weight
+        env.set_runtime(cpg_fade_w=float(ckpt["cpg_fade_w"]))
     policy = None
     if ckpt is not None:
         policy = ActorCritic(env.observation_space_dim, env.action_space_dim, **ckpt["policy_config"])

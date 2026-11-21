@@ -98,6 +98,23 @@ def obstacle_size(cfg, kind: str, level: int) -> float:
     return float(lo + (hi - lo) * level / (cfg.num_levels - 1))
 
 
+# Segment G: level window around the runner's top level for one obstacle type.
+WINDOW_P_TOP = 0.4        # exactly the top level (the level being tested for promotion)
+WINDOW_P_NEAR = 0.35      # one of the two levels below it
+# remaining 0.25: uniform over 0 .. top (keeps the easy levels in the mix against forgetting)
+
+
+def sample_window_level(top: int, u1: float, u2: float) -> int:
+    """Level from the window distribution, given two uniform [0, 1) numbers."""
+    top = max(0, int(top))
+    if u1 < WINDOW_P_TOP or top == 0:
+        return top
+    if u1 < WINDOW_P_TOP + WINDOW_P_NEAR:
+        lo = max(0, top - 2)
+        return int(lo + min(int(u2 * (top - lo)), top - lo - 1))
+    return int(min(int(u2 * (top + 1)), top))
+
+
 class ObstacleTerrain:
     """Per-environment terrain state: current type and level, geometry and curriculum."""
 
@@ -163,15 +180,21 @@ class ObstacleTerrain:
         self.levels[self.kind] = new
         return new - old
 
-    def start_episode(self) -> str:
-        """Close the previous episode, pick this episode's type, and set the geometry."""
+    def start_episode(self, level_tops: Optional[dict] = None) -> str:
+        """Close the previous episode, pick this episode's type, and set the geometry.
+
+        level_tops (segment G, adaptive levels): {type: top level} from the runner. For a type in
+        it, the level is drawn by sample_window_level instead of the per-environment rule."""
         self.end_episode()
         if self.cfg.fixed_type:
             kind = self.cfg.fixed_type
         else:
             # Global NumPy stream (seeded by train.py / the evaluator), like route sampling.
             kind = self.cfg.types[int(np.random.choice(len(self.cfg.types), p=self._probs))]
-        self.apply(kind, self.levels[kind])
+        level = self.levels[kind]
+        if level_tops and kind in level_tops and self.cfg.fixed_level < 0:
+            level = sample_window_level(int(level_tops[kind]), np.random.random(), np.random.random())
+        self.apply(kind, level)
         self.max_x = -np.inf
         self._episode_open = True
         return kind

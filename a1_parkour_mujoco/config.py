@@ -421,6 +421,38 @@ class TerrainConfig:
     # Obstacle types the prior acts on. The open-loop search (run_guide 8.5) found it costs step
     # success (L6 0.63 -> about 0.3) while being about neutral on hurdles and gaps.
     prior_types: Tuple[str, ...] = ("hurdle", "step", "gap")
+    # Segment E: gait-generator fade near obstacles (off by default). In obstacle episodes of the
+    # types in cpg_fade_types, the gait generator's joint-target offsets are multiplied by
+    #   1 - cpg_fade * w * z(x)
+    # where z(x) is 1 for base x inside [first edge - cpg_fade_before, last edge + cpg_fade_after],
+    # falling linearly to 0 over cpg_fade_ramp metres on both sides, and w is the runner's schedule
+    # weight (0 until cpg_fade_sched[0] updates, linear to 1 at cpg_fade_sched[1]; 1 when no runner
+    # sets it, e.g. in evaluation). The policy residual then has direct joint control there.
+    cpg_fade: float = 0.0
+    cpg_fade_before: float = 0.45
+    cpg_fade_after: float = 0.45
+    cpg_fade_ramp: float = 0.25
+    cpg_fade_sched: Tuple[int, int] = (0, 0)
+    cpg_fade_types: Tuple[str, ...] = ("hurdle", "step", "gap")
+    # Segment F: gap rewards (off by default; gap episodes only, added after the >= 0 clip).
+    # gap_land_bonus: one-off, when a front foot first touches down beyond the far lip.
+    # gap_height: per second, x clip((base height - gap_height_ref) / 0.1, 0, 1) while the base is
+    # within [near lip - 0.2 m, far lip + 0.1 m] (height measured over the filled trench).
+    gap_land_bonus: float = 0.0
+    gap_height: float = 0.0
+    gap_height_ref: float = 0.30
+    # gap_foot: per second, x number of feet below the running surface (deeper than 2 cm) between the
+    # lips (negative). In the 21 Nov diagnosis most gap failures, even at 5-13 cm widths, began
+    # with a foot dropping into the trench.
+    gap_foot: float = 0.0
+    # Segment G: adaptive per-type level windows set by the runner (runner.AdaptiveLevels). When
+    # on, an obstacle episode's level is drawn from the runner's window for its type instead of the
+    # per-environment promote/demote rule.
+    adaptive_levels: bool = False
+    adaptive_up: float = 0.65       # cross rate at the top level that raises it by one
+    adaptive_down: float = 0.30     # cross rate at the top level below which it drops by one
+    adaptive_min_n: int = 20        # episodes at the top level needed for a decision
+    adaptive_cooldown: int = 10     # updates between two changes of one type (trust region)
 
 
 @dataclass

@@ -350,6 +350,60 @@ class A1FlatEnv:
                 offset[4 + leg] += float(tc.prior_hip) * bump
         return w * offset
 
+    def _level_tops(self):
+        """Segment G: {type: top level} pushed by the runner (lvl_top_<type>), or None."""
+        if not getattr(self.cfg.terrain, "adaptive_levels", False):
+            return None
+        tops = {k: int(self._runtime[f"lvl_top_{k}"]) for k in ("hurdle", "step", "gap")
+                if f"lvl_top_{k}" in self._runtime}
+        return tops or None
+
+    def _gap_rewards(self) -> dict:
+        """Segment F: landing bonus beyond the far lip and base-height reward over the gap."""
+        tc, t = self.cfg.terrain, self._terrain
+        out = {}
+        near, far = t.edges()
+        if float(getattr(tc, "gap_land_bonus", 0.0)) and not self._gap_land_paid:
+            for fi in (0, 1):
+                fid = self._ordered_foot_geom_ids[fi]
+                fx = float(self.data.geom_xpos[fid][0])
+                if fx > far + 0.02 and self.foot_contacts()[fi] > 0.5:
+                    self._gap_land_paid = True
+                    out["gap_land_bonus"] = float(tc.gap_land_bonus)
+                    break
+        if float(getattr(tc, "gap_foot", 0.0)):
+            n_in = 0
+            for fid in self._ordered_foot_geom_ids:
+                fx, fz = float(self.data.geom_xpos[fid][0]), float(self.data.geom_xpos[fid][2])
+                if near < fx < far and fz - 0.022 < -0.02:
+                    n_in += 1
+            if n_in:
+                out["gap_foot"] = float(tc.gap_foot) * n_in * self.policy_dt
+        if float(getattr(tc, "gap_height", 0.0)):
+            base = self._get_base_pos()
+            if near - 0.2 <= float(base[0]) <= far + 0.1:
+                lift = (self._height_above_ground(base) - float(tc.gap_height_ref)) / 0.1
+                out["gap_height"] = float(tc.gap_height) * min(1.0, max(0.0, lift)) * self.policy_dt
+        return out
+
+    def _cpg_fade_scale(self) -> float:
+        """Segment E: factor on the gait-generator offsets, 1 - cpg_fade * w * z(base x)."""
+        t = self._terrain
+        tc = getattr(self.cfg, "terrain", None)
+        fade = float(getattr(tc, "cpg_fade", 0.0)) if tc is not None else 0.0
+        if t is None or fade <= 0.0 or t.kind == "flat" or t.kind not in tuple(tc.cpg_fade_types):
+            return 1.0
+        w = float(self._runtime.get("cpg_fade_w", 1.0))
+        if w <= 0.0:
+            return 1.0
+        x = float(self.data.qpos[0])
+        edges = t.edges()
+        lo = edges[0] - float(tc.cpg_fade_before)
+        hi = edges[-1] + float(tc.cpg_fade_after)
+        r = max(1e-6, float(tc.cpg_fade_ramp))
+        z = min(1.0, max(0.0, (x - (lo - r)) / r), max(0.0, ((hi + r) - x) / r))
+        return 1.0 - fade * w * z
+
     # -- runtime settings pushed by the trainer each update (schedules, caps) ------------------
     def set_runtime(self, **values):
         """Training-time values set by the runner, e.g. prior_weight, speed_cap, penalty_ramp."""
@@ -370,7 +424,7 @@ class A1FlatEnv:
         # Phase 5: apply the previous episode's level rule, then pick this episode's terrain.
         # Only drawn when terrain is enabled, so terrain-off runs keep their random stream.
         if self._terrain is not None:
-            self._terrain.start_episode()
+            self._terrain.start_episode(self._level_tops())
 
         # Set initial base position and orientation
         self.data.qpos[:3] = np.array(self.cfg.init_state.pos, dtype=float)
@@ -425,6 +479,8 @@ class A1FlatEnv:
         self._cross_paid = False
         self._prior_t0 = None
         self._prior_offset = None
+        self._cpg_scale = 1.0
+        self._gap_land_paid = False
 
         return self._compute_obs()
 
@@ -435,6 +491,8 @@ class A1FlatEnv:
 
         # Segment D: take-off prior offset for this policy step (zero unless enabled and active).
         self._prior_offset = self._update_takeoff_prior() if self._prior_on() else None
+        # Segment E: gait-generator scale for this policy step (1.0 unless the fade is on).
+        self._cpg_scale = self._cpg_fade_scale()
 
         # Decimation inner loop
         applied_torque_sq_sum = 0.0
@@ -505,6 +563,11 @@ class A1FlatEnv:
             p = -float(self.cfg.terrain.stall_penalty) * self.policy_dt
             reward += p
             rew_dict["stall"] = p
+        # Segment F: gap rewards (zero unless enabled), after the clip.
+        if self._terrain is not None and self._terrain.kind == "gap" and not term_info["fell"]:
+            for key, value in self._gap_rewards().items():
+                reward += value
+                rew_dict[key] = value
         # Terrain reward: one-off bonus when the base first passes the landing point.
         if (self._shaping and not self._cross_paid and self._terrain.crossed
                 and not term_info["fell"]):
@@ -812,6 +875,9 @@ class A1FlatEnv:
         cfg = self.cfg.control
         if getattr(cfg, "use_residual", False):
             cpg_act = self._compute_cpg_action()
+            scale = getattr(self, "_cpg_scale", 1.0)
+            if scale != 1.0:
+                cpg_act = cpg_act * scale
             # Fix 1 (Iter 17): Separate scaling paths for CPG and RL residual.
             # CPG part: cpg_act * action_scale recovers the CPG joint targets.
             # RL part: action * residual_scale is applied directly in radians,

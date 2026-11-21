@@ -149,6 +149,23 @@ def get_args() -> argparse.Namespace:
                    help="Segment D: prior weight 1 until START updates, cosine fade to 0 at END (< --max_iter)")
     p.add_argument("--prior_types", nargs="+", choices=("hurdle", "step", "gap"), default=None,
                    help="Segment D: obstacle types the take-off prior acts on (default all three)")
+    p.add_argument("--cpg_fade", type=float, default=None, metavar="F",
+                   help="Segment E: near obstacles, multiply the gait-generator offsets by 1 - F (0 < F <= 1)")
+    p.add_argument("--cpg_fade_sched", type=int, nargs=2, default=None, metavar=("START", "END"),
+                   help="Segment E: fade weight 0 until START updates, linear to 1 at END (default: full from the start)")
+    p.add_argument("--cpg_fade_types", nargs="+", choices=("hurdle", "step", "gap"), default=None,
+                   help="Segment E: obstacle types the fade acts on (default all three)")
+    p.add_argument("--cpg_fade_window", type=float, nargs=3, default=None, metavar=("BEFORE", "AFTER", "RAMP"),
+                   help="Segment E: full fade from BEFORE m ahead of the first edge to AFTER m past the last, "
+                        "linear ramps of RAMP m (default 0.45 0.45 0.25)")
+    p.add_argument("--gap_land_bonus", type=float, default=None,
+                   help="Segment F: one-off reward when a front foot first lands beyond the far gap lip")
+    p.add_argument("--gap_height", type=float, nargs=2, default=None, metavar=("W", "REF"),
+                   help="Segment F: per-second reward W x clip((base height - REF) / 0.1, 0, 1) over the gap")
+    p.add_argument("--gap_foot", type=float, default=None,
+                   help="Segment F: per-second penalty per foot below the surface inside the gap (negative, e.g. -2)")
+    p.add_argument("--adaptive_levels", type=float, nargs=4, default=None, metavar=("UP", "DOWN", "MIN_N", "COOLDOWN"),
+                   help="Segment G: per-type level windows set by the runner (e.g. 0.65 0.3 20 10)")
     p.add_argument("--no_stall_terminate", action="store_true",
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
@@ -331,6 +348,40 @@ def train(args: argparse.Namespace):
             t.prior_types = tuple(args.prior_types)
     elif args.prior_types is not None:
         raise SystemExit("--prior_types needs --takeoff_prior")
+    seg_efg = (args.cpg_fade, args.gap_land_bonus, args.gap_height, args.gap_foot, args.adaptive_levels)
+    if any(v is not None for v in seg_efg) and not args.terrain:
+        raise SystemExit("segment E-G flags need --terrain")
+    t = env_cfg.terrain
+    if args.cpg_fade is not None:
+        if not 0.0 < args.cpg_fade <= 1.0:
+            raise SystemExit("--cpg_fade must lie in (0, 1]")
+        t.cpg_fade = float(args.cpg_fade)
+        if args.cpg_fade_sched is not None:
+            start, end = args.cpg_fade_sched
+            if not 0 <= start < end:
+                raise SystemExit("--cpg_fade_sched needs 0 <= START < END")
+            t.cpg_fade_sched = (int(start), int(end))
+        if args.cpg_fade_types is not None:
+            t.cpg_fade_types = tuple(args.cpg_fade_types)
+        if args.cpg_fade_window is not None:
+            t.cpg_fade_before, t.cpg_fade_after, t.cpg_fade_ramp = map(float, args.cpg_fade_window)
+    elif any(v is not None for v in (args.cpg_fade_sched, args.cpg_fade_types, args.cpg_fade_window)):
+        raise SystemExit("--cpg_fade_sched/_types/_window need --cpg_fade")
+    if args.gap_land_bonus is not None:
+        t.gap_land_bonus = float(args.gap_land_bonus)
+    if args.gap_foot is not None:
+        if args.gap_foot > 0:
+            raise SystemExit("--gap_foot is a penalty: pass a negative weight")
+        t.gap_foot = float(args.gap_foot)
+    if args.gap_height is not None:
+        t.gap_height, t.gap_height_ref = map(float, args.gap_height)
+    if args.adaptive_levels is not None:
+        up, down, min_n, cooldown = args.adaptive_levels
+        if not 0 <= down < up <= 1 or min_n < 1 or cooldown < 0:
+            raise SystemExit("--adaptive_levels needs 0 <= DOWN < UP <= 1, MIN_N >= 1, COOLDOWN >= 0")
+        t.adaptive_levels = True
+        t.adaptive_up, t.adaptive_down = float(up), float(down)
+        t.adaptive_min_n, t.adaptive_cooldown = int(min_n), int(cooldown)
     if args.height_scan:
         env_cfg.height_scan.enabled = True
         env_cfg.height_scan.update_every = args.height_scan_update_every

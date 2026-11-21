@@ -8,7 +8,7 @@ A_WIN=logs/a1_A1_priv_s42/20261120_192136/ckpt_000400.pt
 BASE="--level_cmd 2.0 --level_cmd_widen --sprint 0.2 2.0 --speed_gate 1.0 0.1 0.9 100 --speed_gate_relative --success_bootstrap"
 SEEDS=42 phase_5_plus/scripts/train_queue.sh B5a "$A_WIN" "$BASE" "B5_succbs::"
 CK=$(ls logs/a1_B5_succbs_s42/*/ckpt_000799.pt | tail -1)
-if ! $PY phase_5_plus/scripts/slow_check.py "$CK"; then echo "STOP: B5 s42 still stalls at 0.5 m/s"; exit 1; fi
+if ! $PY phase_5_plus/scripts/slow_check.py "$CK" check_B5_s42; then echo "STOP: B5 s42 still stalls at 0.5 m/s"; exit 1; fi
 SEEDS=43 phase_5_plus/scripts/train_queue.sh B5b "$A_WIN" "$BASE" "B5_succbs::"
 phase_5_plus/scripts/train_queue.sh C "$A_WIN" "$BASE" \
   "C1_edge::--edge_penalty -1.0 --penalty_ramp 300" \

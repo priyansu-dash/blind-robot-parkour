@@ -880,3 +880,14 @@ It was chosen over A1 s42/250 for its levels 6–9 (0.62 against 0.48); 250 has 
 - Gaps stay at 0.1–0.28 success.
 
 **Next: segment B** (`run_guide.md` §8.3), warm start from the winner, with `--privileged_critic`.
+
+## 25. Segments B–H documentation moved (22 November)
+
+From segment B on, each segment has its own file in `phase_5_plus/` (index: `phase_5_plus/README.md`). Each file covers the code, training, results, problems found and fixes.
+
+State on 22 November:
+- **Segment B done for now.** Winner `logs/a1_B0_ctrl_s42/20261121_231249/ckpt_000250.pt`.
+- Speed training works for obstacles but makes the policy stall at 0.5 m/s commands. Leading hypothesis: alive reward against a terminal course end (B document, section 8).
+- The code for segments E–G (gait-generator fade, gap rewards with a foot-in-trench penalty, adaptive level windows) is merged and tested.
+- Next: the B5 low-command fix, then segment C.
+

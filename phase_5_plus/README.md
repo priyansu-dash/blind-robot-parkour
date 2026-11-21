@@ -1,0 +1,46 @@
+# Phase 5+: from crossing to jumping (segments A–H)
+
+Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 by stepping over them, but never jumps, and gaps fail. The plan in `documentation/phase5_handoff.md` §19 was reordered after the Phase-5.1 measurements (§22) into eight segments, run in order. Each segment warm-starts from the previous winner.
+
+| segment | content | file |
+|---|---|---|
+| A | privileged critic, 256-environment baseline | [A_privileged_critic.md](A_privileged_critic.md) |
+| B | run-up speed: level-tied commands, sprint episodes, speed gate | [B_run_up_speed.md](B_run_up_speed.md) |
+| C | edge penalty, obstacle-zone relief and energy, gap demotion | [C_edge_zone.md](C_edge_zone.md) |
+| D | take-off prior with a scheduled fade | [D_takeoff_prior.md](D_takeoff_prior.md) |
+| E | gait-generator fade near obstacles | [E_cpg_fade.md](E_cpg_fade.md) |
+| F | gaps: foot-in-trench penalty, landing bonus, height reward | [F_gaps.md](F_gaps.md) |
+| G | adaptive per-type level windows | [G_adaptive_curriculum.md](G_adaptive_curriculum.md) |
+| H | final gate on the reserved seeds | [H_gate.md](H_gate.md) |
+
+## Status (22 November)
+
+| segment | state |
+|---|---|
+| A | done: privileged critic, winner A1 s42/400 |
+| B | done for now: winner B0 s42/250; speed arms blocked by a low-command stall, fix (B5) next |
+| C, D | code done, training prepared, not run |
+| E, F, G | code done and tested (merged), not trained |
+| H | script ready |
+
+## Protocol (same for every segment)
+
+- Every change is an opt-in `train.py` flag. Old checkpoints replay bit-identically with the flags off.
+- Two seeds per arm (42, 43), 800 updates, 256 environments over 24 worker processes, about 17 min per run.
+- **Selection:** seeds 30000+, every 50th checkpoint, levels 0/3/5/6/8/9, 10 episodes per cell (`scripts/select.sh`).
+- **Confirmation:** seeds 40000+, levels 0–9, 40 episodes per cell, plus the flat route suite (16 courses × 40 episodes). Both at 0.5–0.8 m/s, the specification the Phase 3 gate passed under.
+- **Final gate:** seeds 50000+, once, in segment H.
+- **Columns** (`scripts/summarize.py`):
+  - obstacle = mean success over hurdle, step and gap;
+  - L6–9 = mean success over hurdle and step levels 6–9;
+  - route = flat route suite completion;
+  - v_app / peak / flight H6 = approach speed, peak base height over the obstacle top, and the share of episodes with all four feet airborne, at hurdle L6.
+
+## Scripts
+
+| script | use |
+|---|---|
+| `scripts/train_<seg>.sh` | the training queue of a segment, one run after another (`nohup`, log in `logs/queue/`) |
+| `scripts/select.sh SEG GLOB` | waits for the segment's training to finish, then runs selection |
+| `scripts/summarize.py` | comparison tables from `eval_terrain.py` and `eval_waypoint_iter2.py` outputs |
+| `scripts/gate_H.sh CKPT` | final gate |

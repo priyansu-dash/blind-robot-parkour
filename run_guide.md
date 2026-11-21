@@ -789,6 +789,15 @@ python viz_height_scan.py --course gap --level 5 --checkpoint <B checkpoint> --c
 
 After training I run selection, confirmation (at the standard commands and with `--level_cmd`) and the flat route suite. The B winner must restore the flat route suite (≥ 0.95) and raise approach speed without losing obstacle success.
 
+**Result (22 November, `phase_5_plus/B_run_up_speed.md`):**
+- The absolute speed gate could never open; it was fixed in two steps (`--speed_gate_relative`, frozen reference).
+- Speed arms with the working gate (B3 up to 2.0 m/s, B4 with `--level_cmd_widen`) are the best obstacle policies at their own commands: obstacle success up to 0.625 and approach speed about 0.85 m/s at hurdle L6.
+- But they stall at 0.5 m/s commands (route suite 0.17–0.84, all timeouts), and this gets worse the longer the speed training runs.
+- **B winner: `logs/a1_B0_ctrl_s42/20261121_231249/ckpt_000250.pt`** (control arm, no speed flags; obstacle 0.596, route 1.00).
+- Next: a low-command fix (B5, reward incentive at the course end), then segment C (commands in `phase_5_plus/C_edge_zone.md`).
+
+The phase 5+ training queues, selection and confirmation scripts are in `phase_5_plus/scripts/` (see `phase_5_plus/README.md`).
+
 ### 8.4 Segment C: edge penalty, obstacle-zone relief, gap demotion
 
 New flags (all off by default; old checkpoints replay bit-identically, checked on 120 reference episodes):

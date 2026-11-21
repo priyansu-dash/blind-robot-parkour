@@ -141,7 +141,7 @@ class TestRelativeGate(unittest.TestCase):
         c.speed_gate_start, c.speed_gate_step, c.speed_gate_ratio, c.speed_gate_episodes = 1.0, 0.1, 0.9, 10
         c.speed_gate_relative = True
         r.speed_gate_on, r.speed_cap, r.speed_cap_max = True, 1.0, 2.0
-        r.sprint_ratios, r.ref_ratios = [], []
+        r.sprint_ratios, r.ref_ratios, r.ref_baseline = [], [], None
         return r
 
     def test_relative_to_reference(self):
@@ -157,6 +157,16 @@ class TestRelativeGate(unittest.TestCase):
         self.assertEqual(r.speed_cap, 1.1)
         self.assertEqual(r.sprint_ratios, [])
         self.assertEqual(len(r.ref_ratios), 10)         # the reference is kept
+
+    def test_reference_frozen(self):
+        r = self.runner()
+        r.ref_ratios = [0.8] * 10
+        r.sprint_ratios = [0.6] * 10
+        r._update_speed_gate(0)                         # 0.6 / 0.8 = 0.75: closed; baseline 0.8
+        self.assertEqual(r.ref_baseline, 0.8)
+        r.ref_ratios += [0.4] * 50                      # ordinary tracking decays
+        r._update_speed_gate(1)
+        self.assertEqual(r.speed_cap, 1.0)              # a decaying reference cannot open the gate
 
     def test_steady_state_steps_only(self):
         env = make_env(sprint_frac=0.5, sprint_top=1.5, speed_gate_relative=True)

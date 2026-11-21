@@ -204,6 +204,7 @@ class OnPolicyRunner:
         self.speed_cap_max = max(float(getattr(cc, "level_top", 0.0)), float(getattr(cc, "sprint_top", 0.0)))
         self.sprint_ratios: list = []
         self.ref_ratios: list = []
+        self.ref_baseline = None
         # Segment G: adaptive per-type level windows.
         self.adaptive = (AdaptiveLevels(self.env_cfg.terrain)
                          if getattr(self.env_cfg.terrain, "adaptive_levels", False) else None)
@@ -535,6 +536,7 @@ class OnPolicyRunner:
             "route_level":     self.route_level,
             "route_updates":   self.route_updates,
             "speed_cap":       self.speed_cap,
+            "ref_baseline":    getattr(self, "ref_baseline", None),
             # Prior weight in effect for this checkpoint's last update (evaluators replay it).
             "prior_weight":    (self.prior_weight(max(0, self.route_updates - 1), *self.env_cfg.terrain.prior_fade)
                                 if getattr(self.env_cfg.terrain, "takeoff_prior", False) else None),
@@ -577,6 +579,8 @@ class OnPolicyRunner:
             print(f"  [OK] Restored adaptive level tops {self.adaptive.top}")
         if self.speed_gate_on and "speed_cap" in ckpt:
             self.speed_cap = float(ckpt["speed_cap"])
+            if ckpt.get("ref_baseline") is not None:
+                self.ref_baseline = float(ckpt["ref_baseline"])
             print(f"  [OK] Restored speed cap {self.speed_cap:.2f} m/s")
         if "rng_state" in ckpt:
             name, keys, pos, has_gauss, cached = ckpt["rng_state"]["numpy"]
@@ -651,10 +655,15 @@ class OnPolicyRunner:
             return
         ratio = float(np.mean(self.sprint_ratios[-n:]))
         if getattr(cc, "speed_gate_relative", False):
-            refs = getattr(self, "ref_ratios", [])
-            if len(refs) < n:
-                return
-            ratio = ratio / max(1e-6, float(np.mean(refs[-n:])))
+            # The reference is frozen at the mean of the run's first N ordinary flat episodes: a
+            # moving reference let a decline in ordinary tracking open the gate (B3, 22 Nov).
+            if getattr(self, "ref_baseline", None) is None:
+                refs = getattr(self, "ref_ratios", [])
+                if len(refs) < n:
+                    return
+                self.ref_baseline = float(np.mean(refs[:n]))
+                print(f"\n>>> [SPEED GATE] reference tracking frozen at {self.ref_baseline:.3f}\n")
+            ratio = ratio / max(1e-6, self.ref_baseline)
         if ratio >= float(cc.speed_gate_ratio):
             old = self.speed_cap
             self.speed_cap = round(min(self.speed_cap_max, self.speed_cap + float(cc.speed_gate_step)), 3)

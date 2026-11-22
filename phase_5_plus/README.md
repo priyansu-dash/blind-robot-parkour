@@ -24,6 +24,7 @@ Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 b
 | D | trained: the prior does not help at the arm level; best single checkpoint D1 s43/700 (obstacle 0.792, route 1.00) |
 | E | a fade of 0.6 collapses; 0.3 (E2) trains and is the best arm by a small margin |
 | F | screened: gap terms tied with plain continued training in 400 updates; continued training starts to solve wide gaps (L7–9 up to 0.35); fade 0.5 breaks the policy |
+| skill switch | BEST (walking, hurdles, steps, narrow gaps) + WIDE (gaps ≥ 20 cm): best overall; gap at 1.6 m/s L7 0.82, L9 0.42; hurdles/steps = BEST; route 1.00 (`F_gaps.md` §7) |
 | G | code done and tested, not trained |
 | H | script ready |
 

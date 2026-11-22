@@ -100,3 +100,46 @@ Base D1 s43/700:
 - the adaptive curriculum (segment G) to keep gap levels honest;
 - two seeds of about 3–4 h each, checkpoints every 250 updates, selection over the whole run;
 - hurdle and step L9 at a fixed 1.2 m/s added to the evaluation.
+
+## 7. Skill switch: BEST on walking, hurdles and steps, WIDE on wide gaps (22 November)
+
+**Motivation.** In the viewer and the evaluation, the screening checkpoint S1 s42/200 ("WIDE") crosses wide gaps at speed far better than the best policy D1 s43/700 ("BEST"), but is worse on hurdles, steps and narrow gaps.
+
+**Code** (commits `34e34ff`, `e2930da`; `a1_parkour_mujoco/switch_policy.py`, tests `test_switch_policy.py`):
+- A `.switch.json` file names a `default` and a `gap` checkpoint, plus an optional `gap_min_size` [m].
+- At every step the gap policy acts when the jump flag of the obstacle-skill input is set (from 0.6 m before the near lip to the landing point) and the obstacle size is at least `gap_min_size`. Otherwise the default acts.
+- The evaluators and the viewer accept a switch file wherever they take a checkpoint. Normal checkpoints replay unchanged.
+- Files: `logs/a1_SW_best_wide/spec/best_wide.switch.json` (all gaps) and `logs/a1_SW_best_wide20/spec/best_wide20.switch.json` (gaps of 20 cm and up).
+
+**Confirmation** (seeds 40000+, 40 episodes per cell). Results are in `logs/terrain_validation/WIDE_confirm*`, `SW_confirm*`, `SW20_confirm*` and `logs/waypoint_v2_validation/SW_flat_check`. Gap success:
+
+| commands, gap levels | BEST | WIDE | switch, all gaps | **switch, ≥ 20 cm** |
+|---|---|---|---|---|
+| 0.5–0.8, L0 / 3 / 6 / 9 | 0.95 / 0.65 / 0.35 / 0.00 | 0.70 / 0.53 / 0.50 / 0.07 | 0.42 / 0.53 / 0.35 / 0.20 | **0.95 / 0.65 / 0.35 / 0.20** |
+| level-tied, L0 / 3 / 6 / 9 | 0.95 / 0.80 / 0.38 / 0.12 | 0.70 / 0.65 / 0.68 / 0.42 | 0.42 / 0.70 / 0.65 / 0.30 | **0.95 / 0.80 / 0.65 / 0.30** |
+| fixed 1.6 m/s, L6 / 7 / 8 / 9 | 0.68 / 0.40 / 0.23 / 0.20 | 0.72 / 0.70 / 0.62 / 0.33 | 0.72 / 0.82 / 0.55 / 0.42 | **0.72 / 0.82 / 0.55 / 0.42** |
+
+Hurdles and steps with the switch are identical to BEST:
+- at 0.5–0.8 m/s, levels 0/3/6/9: hurdle 1.00 / 1.00 / 0.93 / 0.78, step 1.00 / 0.97 / 0.97 / 0.90;
+- at 1.6 m/s, levels 6–9: hurdle 0.95 / 0.80 / 0.82 / 0.78, step 1.00 / 0.97 / 0.88 / 0.85.
+
+WIDE is worse there: at 0.5–0.8 m/s hurdle L9 0.33 and step L9 0.78. The flat route suite is 1.00.
+
+**Findings.**
+1. **The switch with a 20 cm threshold is the best overall policy.** It has BEST's narrow-gap, hurdle, step and route performance, and WIDE-level or better wide-gap performance at speed (32 cm at 1.6 m/s: 0.82 against 0.70 for WIDE and 0.40 for BEST).
+2. **Switching on narrow gaps hurts.** The switch without a threshold scores 0.42 at 5 cm, below both of its parts: a policy change 0.6 m before a small gap disturbs the stride. The size threshold removes this.
+3. **WIDE alone is still better in two cells:** 28 cm at slow commands (0.50 against 0.35) and 40 cm at level-tied commands (0.42 against 0.30). A single distilled student trained on both teachers could recover these.
+4. **Hind-leg hits on the far lip** (seen in the viewer): on gaps WIDE averages 5.6–6.0 riser hits per episode against 3.8–4.4 for BEST. Its leap gets across but the trailing hind foot scrapes the lip, which yaws the robot. Candidate fixes for a next run:
+   - the F height reward with a reachable threshold (`--gap_height 1.0 0.27`; at 0.30 it never fired);
+   - `--hind_clearance` extended to the far-lip region.
+
+**Next options:**
+- distil the switch into one network (teacher–student, also the first step toward a camera student);
+- a long RL run from BEST with the corrected gap terms;
+- watch the switch in the viewer (see below).
+
+```bash
+SW=logs/a1_SW_best_wide20/spec/best_wide20.switch.json
+python viz_height_scan.py --course gap --level 7 --checkpoint $SW --cmd_vel 1.6
+python viz_height_scan.py --course hurdle --level 9 --checkpoint $SW --cmd_vel 0.8
+```

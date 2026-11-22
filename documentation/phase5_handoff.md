@@ -909,3 +909,13 @@ Details: `phase_5_plus/B_run_up_speed.md` §11, `D_takeoff_prior.md` §3–6, `E
 - No jumps yet. Gaps are limited by foot placement.
 - Next: segment F screening (gap terms, deeper fade).
 
+## 28. F screening and skill switch (22 November, night)
+
+Details: `phase_5_plus/F_gaps.md` §3–7.
+- **F screening** (400-update fine-tunes): the gap terms are tied with plain continued training. Continued training starts to solve 32–40 cm gaps. A 0.5 fade breaks the policy.
+- **Skill switch** (`a1_parkour_mujoco/switch_policy.py`): BEST (D1 s43/700) everywhere, except WIDE (S1 s42/200) inside zones of gaps of 20 cm and up. Best overall:
+  - BEST's hurdles, steps and narrow gaps, and route suite 1.00;
+  - gaps at 1.6 m/s: 0.72 / 0.82 / 0.55 / 0.42 at levels 6–9, against 0.68 / 0.40 / 0.23 / 0.20 for BEST.
+  - File: `logs/a1_SW_best_wide20/spec/best_wide20.switch.json`.
+- WIDE's trailing hind foot hits the far lip (5.6–6.0 riser hits per gap episode against 3.8–4.4 for BEST).
+

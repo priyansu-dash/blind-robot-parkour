@@ -40,5 +40,20 @@ class TestSwitch(unittest.TestCase):
             self.assertTrue(torch.allclose(out[i], ref))
 
 
+@unittest.skipUnless(os.path.exists(A) and os.path.exists(B), "checkpoints not available")
+class TestMinSize(unittest.TestCase):
+    def test_size_threshold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "y.switch.json")
+            with open(path, "w") as f:
+                json.dump({"default": A, "gap": B, "gap_min_size": 0.2}, f)
+            p = build_policy(path, 184, 12)
+        obs = torch.randn(2, 184)
+        obs[:, -5:] = torch.tensor([[0, 0, 1, 0.3, 0.1 / 0.4], [0, 0, 1, 0.3, 0.3 / 0.4]], dtype=torch.float32)
+        out = p.act_inference(obs)
+        self.assertTrue(torch.allclose(out[0], p.default.act_inference(obs[:1])[0]))   # 10 cm gap: default
+        self.assertTrue(torch.allclose(out[1], p.gap.act_inference(obs[1:])[0]))       # 30 cm gap: gap policy
+
+
 if __name__ == "__main__":
     unittest.main()

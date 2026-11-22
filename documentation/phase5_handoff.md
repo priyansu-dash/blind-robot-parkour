@@ -900,3 +900,12 @@ Details: `phase_5_plus/B_run_up_speed.md` §10 and `phase_5_plus/C_edge_zone.md`
 - The peak base height over obstacles is unchanged at 0.17–0.21 m: no jumps yet.
 - Next: close the residual slow-command gap, then segment D.
 
+## 27. Slow-command fix, segments D and E (22 November, evening)
+
+Details: `phase_5_plus/B_run_up_speed.md` §11, `D_takeoff_prior.md` §3–6, `E_cpg_fade.md`.
+- **Slow-command stall solved.** The policy dawdled at the bottom of its training range (0.5 m/s), most of all on weak-motor robots. Training down to 0.4 m/s plus a command-scaled alive reward brings the route suite to 1.00 on the 40000+ seeds.
+- **New best policy: D1 s43/700** (obstacle 0.792 against 0.575 for the A winner; hurdle 0.93, step 0.96, gap 0.49; route 1.00).
+- The take-off prior itself did not help at the arm level. A gait-generator fade of 0.6 collapses; 0.3 trains.
+- No jumps yet. Gaps are limited by foot placement.
+- Next: segment F screening (gap terms, deeper fade).
+

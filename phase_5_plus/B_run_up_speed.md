@@ -235,3 +235,38 @@ Next candidates, one flag each:
 1. scale `alive` with the command;
 2. a short fine-tune with extra weight on 0.5–0.6 m/s commands;
 3. checkpoint selection that includes the route suite.
+
+## 11. Problem 5 resolved: the bottom of the command range (22 November)
+
+**Diagnosis** (`diag_sprint.py --per_episode`, B5 s42/750, deterministic, straight course, seeds 40000+, 20 robots):
+
+| robots | 0.5 m/s command | 0.6 m/s command |
+|---|---|---|
+| weak motors (strength 0.81–0.84), 6 robots | **all 6 time out** at 0.18–0.27 m/s | all succeed at 0.39–0.54 m/s |
+| the other 14 | 9 succeed | 12 succeed |
+
+The same robots walk 0.4–0.5 m/s at a 0.6 command but only about 0.2 m/s at 0.5. That is not a physical limit: the policy chooses to dawdle at the bottom edge of its training range (0.5–0.8 m/s). Two causes:
+1. **The range edge:** 0.5 m/s is the boundary of the training distribution, with the least data.
+2. **The reward balance:** at 0.5 m/s the alive term (3.0/s) is four times the largest speed reward (0.75/s).
+
+**Fixes** (both opt-in; commit `4154269`):
+- **F1:** `--cmd_range 0.4 0.8` in training only, so 0.5 lies inside the range. Evaluation stays at 0.5–0.8.
+- **F2:** `--alive_cmd_ref 0.8`, which scales the alive reward by min(1, cmd/0.8).
+- **F3:** both.
+
+300-update fine-tunes from B5 s42/750, seeds 42 and 43.
+
+**Results.**
+
+At a 0.5 m/s command, seed 42, the same 20 robots:
+
+| arm | success | weak-motor robots |
+|---|---|---|
+| B5 s42/750 | 9/20 | 0/6 |
+| F1 | 18/20 | 6/6 |
+| F2 | 16/20 | 4/6 |
+| F3 | 18/20 | 6/6 |
+
+The range edge was the main cause; the alive balance is a smaller second effect.
+
+**Base pick** for segments D/E (`scripts/pick_base.py`, seeds 30000+): route suite 320 episodes, plus hurdle and step L6 at level-tied commands. Every F checkpoint completed 0.99–1.00 of the route suite, so the pick was decided on obstacles: **F3 s43/299** (`logs/a1_F3_both_s43/20261122_142535/ckpt_000299.pt`; 0.90 on hurdle and step L6). On these seeds B5 also scored 1.00, so this route check does not separate the policies well. The base's route suite on the harder 40000+ seeds is in the D/E confirmation (`D_takeoff_prior.md`).

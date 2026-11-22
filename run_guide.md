@@ -839,6 +839,10 @@ What should change: C1, fewer edge touchdowns and hind feet taking off further f
   - `logs/a1_C3_gapdemote_s43/20261122_043916/ckpt_000650.pt`: standard 0.652, route 0.89.
 - Both remain below the route requirement of 0.95 (residual timeouts at slow commands). The policy that meets the specification is still B0 s42/250.
 
+**Update (22 November, evening):**
+- The slow-command stall was fixed by `--cmd_range 0.4 0.8` (training only) and `--alive_cmd_ref 0.8`; the route suite is 1.00 on the 40000+ seeds.
+- **Best policy: `logs/a1_D1_prior_s43/20261122_155650/ckpt_000700.pt`** (obstacle 0.792, levels 6–9 0.89, gap 0.49, route 1.00). Details: `phase_5_plus/D_takeoff_prior.md` §6.
+
 ### 8.5 Segment D: take-off prior with a scheduled fade
 
 `--takeoff_prior LEAD DUR HIND_DELAY CROUCH PUSH_F PUSH_H HIP` adds a scripted motion to the joint targets, once per obstacle episode:

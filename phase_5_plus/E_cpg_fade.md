@@ -1,6 +1,6 @@
 # Segment E: gait-generator fade near obstacles
 
-**Status:** code written and tested (commit `430c2c2`, merged); training follows segment D.
+**Status:** trained 22 November. A fade of 0.6 collapses (with or without the take-off prior); a mild fade of 0.3 (E2) trains and gives the best arm, by a small margin over the control.
 
 ## 1. Goal
 
@@ -44,14 +44,41 @@ Tests (`test_segments_efg.py`, `TestCpgFade`):
 
 The trained residual relies on the generator: removing 60 % or more of it makes every obstacle fail (flat episodes are untouched, as designed). So the fade cannot be switched on at full strength. The training runs use the schedule `--cpg_fade_sched`: the fade starts at 0 and grows slowly, so the policy can take over joint control step by step.
 
-## 3. Training
+## 3. Training (22 November)
 
-(filled in after the run)
+- Base: F3 s43/299; same queue and control as segment D (`D_takeoff_prior.md` §3).
+- **E1:** `--cpg_fade 0.6 --cpg_fade_sched 0 400`.
+- **D+E:** E1 plus the D1 prior.
+- **E2:** `--cpg_fade 0.3 --cpg_fade_sched 0 600`, added after E1 collapsed. E1 s43 and D+E s43 were skipped as replicates of a known collapse (`scripts/skip_run.sh`).
 
 ## 4. Results
 
-(filled in after the run)
+**E1 collapsed** (seed 42, training log):
+
+| update | fade weight | hurdle cross | step cross | gap cross |
+|---|---|---|---|---|
+| 200 | 0.50 | 0.88 | 0.78 | 0.40 |
+| 300 | 0.75 | 0.78 | 0.83 | 0.17 |
+| 400 | 1.00 | 0.41 | 0.30 | 0.05 |
+| 799 | 1.00 | 0.05 | 0.01 | 0.00 |
+
+D+E (seed 42) followed the same path: hurdle 0.10 and step 0.03 at update 799. The prior did not carry the policy through the fade.
+
+**E2 trains** (seed 42 at update 799: hurdle 0.78, step 0.85 against the control's 0.62 / 0.57). Selection (seeds 30000+), mean obstacle success per run:
+
+| arm | 0.5–0.8 m/s: s42 / s43 (worse) | level-tied: s42 / s43 (worse) | L6–9, 0.5–0.8 m/s |
+|---|---|---|---|
+| control | 0.677 / 0.657 (0.657) | 0.685 / 0.671 (0.671) | 0.724 / 0.712 |
+| **E2** | 0.673 / 0.679 (**0.673**) | 0.676 / 0.689 (**0.676**) | **0.771 / 0.751** |
+| E1 | 0.260 (s42 only) | 0.287 | |
+| D+E | 0.240 (s42 only) | 0.291 | |
+
+Means over all checkpoints, 0.5–0.8 m/s: E2 hurdle 0.831, step 0.901, gap 0.296, peak over the obstacle at L6+ 0.218 m (control 0.207 m), longest flight 0.051 s (control 0.048 s).
 
 ## 5. Problems and fixes
 
-(filled in after the run)
+1. **The fade has to stay mild within this budget.** At an effective fade above about 0.45 the residual policy cannot replace the trot near obstacles: the actions needed are large (0.25 rad per action unit), and 400 updates are too few to learn a new gait. Fix: E2 with a fade of 0.3, ramped in over 600 updates.
+2. **No jump yet.** E2's extra joint freedom near obstacles gives slightly better hurdles and steps (levels 6–9 up by about 0.04–0.05) and a 1 cm higher peak. There is still no flight phase (about 0.05 s).
+3. **Watcher bug while skipping runs.** The first skip watcher matched its own command line (and a shell) with a broad process search. No training run was affected. The final version anchors the search to the Python training binary.
+
+Confirmation numbers: `D_takeoff_prior.md` §6.

@@ -23,7 +23,8 @@ Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 b
 | B (slow commands) | `--cmd_range 0.4 0.8` + `--alive_cmd_ref 0.8` (F3 fine-tune): route suite 1.00 on the 40000+ seeds |
 | D | trained: the prior does not help at the arm level; best single checkpoint D1 s43/700 (obstacle 0.792, route 1.00) |
 | E | a fade of 0.6 collapses; 0.3 (E2) trains and is the best arm by a small margin |
-| F, G | code done and tested; F screening next |
+| F | screened: gap terms tied with plain continued training in 400 updates; continued training starts to solve wide gaps (L7–9 up to 0.35); fade 0.5 breaks the policy |
+| G | code done and tested, not trained |
 | H | script ready |
 
 ## Protocol (same for every segment)

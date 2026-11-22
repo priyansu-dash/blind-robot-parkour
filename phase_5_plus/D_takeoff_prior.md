@@ -81,5 +81,18 @@ Seeds 40000+, levels 0/3/6/9, 40 episodes per cell; route suite 16 courses × 40
    - Obstacle success 0.792 at the specification commands (A winner 0.575), and 0.804 at its level-tied commands.
    - Hurdle and step levels 6–9 at 0.89; gap 0.49; route suite 1.00.
    - Its lead over the control checkpoint s42/500 (0.779) is within selection noise. At the arm level the prior was worse than the control (selection: 0.626 against 0.657 on the worse seed), so the gain comes from the slow-command fixes and the continued speed training, not from the prior.
-3. **No jumps.** The peak over the obstacle is 0.18–0.21 m for every policy.
+3. **Hurdles and steps: no jump** (peak over the obstacle 0.18–0.21 m for every policy). **Gaps: an emergent small leap.** On gaps, the best policy (D1 s43/700) leaves the ground with all four feet more often the wider the gap:
+
+   | gap | success (0.5–0.8 / level-tied) | episodes with flight ≥ 0.08 s | longest flight |
+   |---|---|---|---|
+   | L0, 5 cm | 38/40 / 38/40 | 0 % | 0.04 s |
+   | L3, 16 cm | 26/40 / 32/40 | 10–12 % | 0.14 s |
+   | L6, 28 cm | 14/40 / 15/40 | 25–28 % | 0.20 s |
+   | L9, 40 cm | 0/40 / 5/40 | 33–40 % | 0.18 s |
+
+   Episodes with a flight of at least 0.08 s, gap L3 / L6 / L9: F3 base 0.05 / 0.23 / 0.12; control s42/500 0.05 / 0.20 / 0.17; E2 s43/450 0.00 / 0.12 / 0.23; **D1 s43/700 0.10 / 0.25 / 0.40**.
+   - The small hop at 28 cm predates the prior: the base and the control show it too.
+   - D1 s43/700 hops clearly more at the widest gap (40 % against 12–23 %). The prior may have left a lasting effect on gaps (the prior acts on hurdles and gaps), but that is one checkpoint and not confirmed.
+
+   The leap is not reliable yet: about 37 % success at 28 cm, with failures at the take-off point and hind-foot placement. The 5/40 at 40 cm with level-tied commands are the first successes on the widest gap. (The means over all obstacle types used earlier hid this.)
 4. **Gaps:** 0.42–0.49 at the specification commands, mostly limited by foot placement (feet dropping into the trench), which is what segment F targets.

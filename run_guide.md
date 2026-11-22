@@ -832,6 +832,13 @@ python viz_height_scan.py --course gap --level 4 --checkpoint <C checkpoint> --c
 ```
 What should change: C1, fewer edge touchdowns and hind feet taking off further from the edge; C2, a stronger push-off near obstacles (higher `peak`); C3, the gap level moving in training (`terrain_gap_level`) instead of sitting near 4.
 
+**Result (22 November; `phase_5_plus/C_edge_zone.md`, `B_run_up_speed.md` §10).** C was run together with B5 (`phase_5_plus/scripts/chain_B5C.sh`): every arm used speed up to 2.0 m/s and `--success_bootstrap`, warm-started from the A winner, and B5 was the control.
+- No C term gives a reliable gain over B5. C1 (edge penalty) is worse.
+- Best checkpoints:
+  - `logs/a1_B5_succbs_s42/20261122_023749/ckpt_000750.pt`: level-tied obstacle 0.710, standard 0.629, route 0.91;
+  - `logs/a1_C3_gapdemote_s43/20261122_043916/ckpt_000650.pt`: standard 0.652, route 0.89.
+- Both remain below the route requirement of 0.95 (residual timeouts at slow commands). The policy that meets the specification is still B0 s42/250.
+
 ### 8.5 Segment D: take-off prior with a scheduled fade
 
 `--takeoff_prior LEAD DUR HIND_DELAY CROUCH PUSH_F PUSH_H HIP` adds a scripted motion to the joint targets, once per obstacle episode:

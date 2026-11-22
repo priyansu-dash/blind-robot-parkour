@@ -891,3 +891,12 @@ State on 22 November:
 - The code for segments E–G (gait-generator fade, gap rewards with a foot-in-trench penalty, adaptive level windows) is merged and tested.
 - Next: the B5 low-command fix, then segment C.
 
+## 26. B5 and C results (22 November, afternoon)
+
+Details: `phase_5_plus/B_run_up_speed.md` §10 and `phase_5_plus/C_edge_zone.md`.
+- `--success_bootstrap` (value bootstrap at a successful course end) removes most of the slow-command stall: route suite 0.72–0.91, against 0.17–0.61 without it. It gives the best obstacle policies so far: B5 s42/750 reaches 0.710 at level-tied commands and levels 6–9 at 0.74.
+- Residual timeouts keep every speed policy below the 0.95 route requirement.
+- Segment C (edge penalty, zone relief and energy, gap demotion), run on top of B5: no reliable gain. C3 gives the best single checkpoint (standard obstacle 0.652).
+- The peak base height over obstacles is unchanged at 0.17–0.21 m: no jumps yet.
+- Next: close the residual slow-command gap, then segment D.
+

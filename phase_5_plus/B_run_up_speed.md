@@ -204,3 +204,34 @@ The B5 run then repeats B4 with the fix, warm-started from the A winner.
 | best speed policy so far | `logs/a1_B4_widen_s42/20261122_013901/ckpt_000400.pt` | level-tied: obstacle 0.625, L6–9 0.64, approach 0.84 m/s; route 0.84, so it does not meet the specification |
 
 Segment B did **not** reach its goal of faster approaches with an intact route suite. It found and fixed two measurement bugs in the speed gate, and identified the reward incentive that stops speed and slow-command following from coexisting. Segment C training was not started (prepared in `C_edge_zone.md`). The next session starts with the low-command fix (B5).
+
+## 10. B5: value bootstrap at success (22 November)
+
+**Fix** (commit `4913c66`, `--success_bootstrap`): a successful course end is treated like a timeout for the value target. The critic's value of the final state is added instead of ending the return, so finishing no longer cuts off the per-step reward. Falls stay terminal. Implementation: `OnPolicyRunner.bootstrap_mask`. Tests: `TestSuccessBootstrap`. With the flag off, old results replay exactly (60 episodes).
+
+**Run.** Two seeds, warm start from the segment-A winner (it still walks slowly):
+- `--level_cmd 2.0 --level_cmd_widen --sprint 0.2 2.0 --speed_gate 1.0 0.1 0.9 100 --speed_gate_relative --success_bootstrap`;
+- the speed cap reached 1.4 (seed 42) and 1.5 m/s (seed 43);
+- the reference tracking of ordinary flat episodes held at 0.74–0.88 (B3: it fell to 0.45).
+
+**Go/no-go check after seed 42** (`scripts/slow_check.py`, seeds 30000+): route completion 1.000, speed cap 1.4, hurdle and step L6 at level-tied commands 0.95 → PASS. The queue then continued with seed 43 and segment C.
+
+**Confirmation** (seeds 40000+, levels 0/3/6/9, 40 episodes per cell; route suite 16 courses × 40). Results are in `logs/terrain_validation/B5C_confirm*` and `logs/waypoint_v2_validation/B5C_flat_check`. In this and the following tables, L6–9 is the mean of levels 6 and 9.
+
+| policy | flat | hurdle | step | gap | obstacle (0.5–0.8) | L6–9 | obstacle (level-tied) | route | timeouts |
+|---|---|---|---|---|---|---|---|---|---|
+| A winner | 1.00 | 0.72 | 0.78 | 0.23 | 0.575 | 0.58 | – | 0.98 | 0.02 |
+| B0 s42/250 | 1.00 | 0.73 | 0.78 | 0.28 | 0.596 | 0.53 | – | **1.00** | 0.00 |
+| B5 s42/550 | 0.88 | 0.69 | 0.77 | 0.20 | 0.552 | 0.64 | 0.625 | 0.88 | 0.12 |
+| **B5 s42/750** | 0.88 | 0.78 | 0.89 | 0.22 | 0.629 | 0.74 | **0.710** | **0.91** | 0.09 |
+| B5 s43/350 | 0.88 | 0.76 | 0.78 | 0.31 | 0.617 | 0.69 | 0.648 | 0.85 | 0.15 |
+| B5 s43/550 | 0.80 | 0.69 | 0.72 | 0.23 | 0.546 | 0.64 | 0.654 | 0.72 | 0.28 |
+
+**Result.** The fix removes most of the stall: route suite 0.72–0.91, against 0.17–0.61 for B3/B4. It gives the best obstacle policies so far: B5 s42/750 reaches 0.710 at level-tied commands and 0.629 at the standard commands, with levels 6–9 at 0.74.
+
+**Problem 5 (open): residual timeouts at slow commands.** Every route-suite failure is still a timeout (9–28 %), so B5 does not yet meet the ≥ 0.95 requirement. The quick check on seeds 30000+ (160 episodes) gave 1.00 for s42/799. The 40000+ seeds, with more weak-motor robots, expose what is left.
+
+Next candidates, one flag each:
+1. scale `alive` with the command;
+2. a short fine-tune with extra weight on 0.5–0.6 m/s commands;
+3. checkpoint selection that includes the route suite.

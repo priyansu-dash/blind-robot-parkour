@@ -13,13 +13,14 @@ Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 b
 | G | adaptive per-type level windows | [G_adaptive_curriculum.md](G_adaptive_curriculum.md) |
 | H | final gate on the reserved seeds | [H_gate.md](H_gate.md) |
 
-## Status (22 November)
+## Status (22 November, afternoon)
 
 | segment | state |
 |---|---|
 | A | done: privileged critic, winner A1 s42/400 |
-| B | done for now: winner B0 s42/250; speed arms blocked by a low-command stall, fix (B5) next |
-| C, D | code done, training prepared, not run |
+| B | B5 fix (`--success_bootstrap`) removes most of the slow-command stall (route 0.17–0.61 → 0.72–0.91), still below 0.95; best obstacle policy B5 s42/750 (level-tied 0.710) |
+| C | trained with B5: no reliable gain over B5; C3 (gap demotion) best single checkpoint, C1 worse |
+| D | code done, not trained |
 | E, F, G | code done and tested (merged), not trained |
 | H | script ready |
 

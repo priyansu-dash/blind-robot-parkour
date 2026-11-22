@@ -175,6 +175,8 @@ def get_args() -> argparse.Namespace:
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
                    help="Critic warm-up: train only the value function (actor and action std frozen)")
+    p.add_argument("--alive_cmd_ref", type=float, default=None, metavar="REF",
+                   help="Slow-command fix: alive reward x min(1, cmd / REF) (e.g. 0.8)")
     p.add_argument("--success_bootstrap", action="store_true",
                    help="B5: bootstrap the value at a successful course end like at a timeout (no reward "
                         "for walking slowly to stretch the episode)")
@@ -440,6 +442,10 @@ def train(args: argparse.Namespace):
     if args.desired_kl is not None:
         train_cfg.ppo.desired_kl = args.desired_kl
     train_cfg.ppo.success_bootstrap = bool(args.success_bootstrap)
+    if args.alive_cmd_ref is not None:
+        if args.alive_cmd_ref <= 0:
+            raise SystemExit("--alive_cmd_ref must be > 0")
+        env_cfg.reward.alive_cmd_ref = float(args.alive_cmd_ref)
     if args.save_interval is not None:
         train_cfg.ppo.save_interval = args.save_interval
     if args.std_cap is not None:

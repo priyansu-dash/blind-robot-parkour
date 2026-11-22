@@ -350,6 +350,13 @@ class A1FlatEnv:
                 offset[4 + leg] += float(tc.prior_hip) * bump
         return w * offset
 
+    def _alive_scale(self, cmd: float) -> float:
+        """Slow-command fix: alive reward scaled by min(1, cmd / alive_cmd_ref); 1 when off."""
+        ref = float(getattr(self.cfg.reward, "alive_cmd_ref", 0.0))
+        if ref <= 0.0:
+            return 1.0
+        return min(1.0, max(0.0, float(cmd)) / ref)
+
     def _level_tops(self):
         """Segment G: {type: top level} pushed by the runner (lvl_top_<type>), or None."""
         if not getattr(self.cfg.terrain, "adaptive_levels", False):
@@ -1053,7 +1060,7 @@ class A1FlatEnv:
             "tracking_goal_vel": r_tracking * rc.tracking_goal_vel * dt,
             "tracking_yaw":      r_yaw_tracking * getattr(rc, "tracking_yaw", 0.5) * dt,
             "feet_air_time":     r_air_time * getattr(rc, "feet_air_time", 1.5) * dt,
-            "alive":             r_alive * getattr(rc, "alive", 0.5) * dt,
+            "alive":             r_alive * getattr(rc, "alive", 0.5) * self._alive_scale(cmd_x) * dt,
             "base_height":       r_height * abs(getattr(rc, "base_height", 10.0)) * dt,
             "lin_vel_z":         r_lin_z * rc.lin_vel_z * lin_z_scale * dt,
             "lin_vel_y":         r_lin_y * getattr(rc, "lin_vel_y", -0.5) * dt,

@@ -133,6 +133,27 @@ class TestSpeedGate(unittest.TestCase):
         self.assertEqual(r.speed_cap, 1.5)
 
 
+class TestAliveScale(unittest.TestCase):
+    def test_scale(self):
+        env = make_env()
+        self.assertEqual(env._alive_scale(0.5), 1.0)              # off by default
+        env.cfg.reward.alive_cmd_ref = 0.8
+        self.assertAlmostEqual(env._alive_scale(0.4), 0.5)
+        self.assertAlmostEqual(env._alive_scale(0.8), 1.0)
+        self.assertAlmostEqual(env._alive_scale(1.5), 1.0)
+
+    def test_reward_term(self):
+        out = []
+        for ref in (0.0, 1.0):
+            env = make_env(lin_vel_x_range=(0.5, 0.5))
+            env.cfg.reward.alive_cmd_ref = ref
+            np.random.seed(0)
+            env.reset()
+            _, _, _, info = env.step(np.zeros(12))
+            out.append(info["reward_breakdown"]["alive"])
+        self.assertAlmostEqual(out[1], 0.5 * out[0], 6)
+
+
 class TestSuccessBootstrap(unittest.TestCase):
     def test_mask(self):
         infos = [{"timeout": True}, {"success": True}, {"fell": True}, {}, {"success": True, "fell": True}]

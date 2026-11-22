@@ -176,6 +176,10 @@ class RewardConfig:
     # Gait shaping (ETH Rudin et al. / Walk These Ways)
     feet_air_time: float      = 1.5
     alive: float              = 3.0     # boosted from 0.5 to keep step returns healthy and prevent policy suicide
+    # Slow-command fix (22 Nov): alive x min(1, cmd / alive_cmd_ref) when > 0. At the lowest commands
+    # the alive term (3.0/s) outweighs the speed term (<= 1.5 x cmd), and speed-trained policies
+    # dawdled at 0.5 m/s (phase_5_plus/B_run_up_speed.md section 11). 0 = off.
+    alive_cmd_ref: float      = 0.0
     base_height: float        = -15.0
     target_base_height: float = 0.26
 

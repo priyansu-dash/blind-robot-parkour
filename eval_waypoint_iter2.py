@@ -84,7 +84,8 @@ def _load(path, cmd_range=None, noise_push=False, train_cmd=False):
     """
     import torch
     from a1_parkour_mujoco.config import A1EnvConfig, apply_config_dict
-    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    from a1_parkour_mujoco.switch_policy import resolve_checkpoint
+    ckpt = torch.load(resolve_checkpoint(path), map_location="cpu", weights_only=True)
     cfg = apply_config_dict(A1EnvConfig(), ckpt["env_config"])
     cfg.waypoint.enabled = True
     cfg.waypoint.route.enabled = False      # fixed validation courses only
@@ -174,9 +175,8 @@ def evaluate_job(job):
     if not job["cpg"]:
         skill_pad = flat_skill_pad(ckpt, cfg, env.observation_space_dim)
         n_in = env.observation_space_dim + (0 if skill_pad is None else len(skill_pad))
-        policy = ActorCritic(n_in, env.action_space_dim, **ckpt["policy_config"])
-        policy.load_state_dict(ckpt["actor_critic"])
-        policy.eval()
+        from a1_parkour_mujoco.switch_policy import build_policy
+        policy = build_policy(job["checkpoint"], n_in, env.action_space_dim)
     records = []
     for j in range(job["episodes"]):
         seed = job["seed_base"] + j

@@ -160,7 +160,8 @@ def make_env_and_policy(args):
     cfg = A1EnvConfig()
     ckpt = None
     if args.checkpoint:
-        ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+        from a1_parkour_mujoco.switch_policy import resolve_checkpoint
+        ckpt = torch.load(resolve_checkpoint(args.checkpoint), map_location="cpu", weights_only=True)
         apply_config_dict(cfg, ckpt.get("env_config", {}))
     here = os.path.dirname(os.path.abspath(__file__))
     cfg.waypoint.enabled = True
@@ -211,8 +212,8 @@ def make_env_and_policy(args):
         env.set_runtime(cpg_fade_w=float(ckpt["cpg_fade_w"]))
     policy = None
     if ckpt is not None:
-        policy = ActorCritic(env.observation_space_dim, env.action_space_dim, **ckpt["policy_config"])
-        policy.load_state_dict(widen_input_state_dict(ckpt["actor_critic"], policy))
+        from a1_parkour_mujoco.switch_policy import build_policy
+        policy = build_policy(args.checkpoint, env.observation_space_dim, env.action_space_dim, widen=True)
         policy.eval()
     return env, policy
 

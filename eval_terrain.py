@@ -76,8 +76,8 @@ def evaluate_job(job):
         env.set_runtime(cpg_fade_w=float(ckpt["cpg_fade_w"]))
     policy = None
     if not job["cpg"]:
-        policy = ActorCritic(env.observation_space_dim, env.action_space_dim, **ckpt["policy_config"])
-        policy.load_state_dict(ckpt["actor_critic"])
+        from a1_parkour_mujoco.switch_policy import build_policy
+        policy = build_policy(job["checkpoint"], env.observation_space_dim, env.action_space_dim)
         policy.eval()
     landing_x = t.obstacle_x + t.promote_margin
     records = []

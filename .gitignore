@@ -19,3 +19,5 @@ media/phase*.json
 
 # Presentation plots and videos (local only)
 media/presentation/
+media/final_comparison/
+media/final_report/

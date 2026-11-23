@@ -214,6 +214,17 @@ class PPO:
                 + self.value_loss_coef * value_loss
                 - self.entropy_coef * entropy_b.mean()
             )
+            # Anchor: keep the action mean close to a frozen reference policy on selected states
+            # (e.g. gap zones), so that other skills can change without moving these ones.
+            anchor = getattr(self, "anchor_policy", None)
+            if anchor is not None and self.anchor_coef > 0.0:
+                mask = self.anchor_mask(obs_b)
+                if bool(mask.any()):
+                    with torch.no_grad():
+                        ref = anchor.act_inference(obs_b[mask])
+                    anchor_loss = (mu_b[mask] - ref).pow(2).sum(dim=-1).mean()
+                    loss = loss + self.anchor_coef * anchor_loss
+                    self.last_anchor_loss = float(anchor_loss.item())
 
             self.optimizer.zero_grad()
             loss.backward()

@@ -173,6 +173,10 @@ def get_args() -> argparse.Namespace:
                    help="Segment G: per-type level windows set by the runner (e.g. 0.65 0.3 20 10)")
     p.add_argument("--feet_stumble", type=float, nargs=2, default=None, metavar=("W", "RATIO"),
                    help="terrain feet_stumble weight (default -1.0) and horizontal/vertical force ratio (default 4.0)")
+    p.add_argument("--hind_contact", type=float, default=None, metavar="W",
+                   help="penalty per second per hind thigh/calf/foot touching a hurdle or step face (negative)")
+    p.add_argument("--gap_anchor", nargs=2, default=None, metavar=("CKPT", "COEF"),
+                   help="keep the action mean close to CKPT on gap-zone states (MSE x COEF in the PPO loss)")
     p.add_argument("--no_stall_terminate", action="store_true",
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
@@ -449,6 +453,14 @@ def train(args: argparse.Namespace):
     if args.desired_kl is not None:
         train_cfg.ppo.desired_kl = args.desired_kl
     train_cfg.ppo.success_bootstrap = bool(args.success_bootstrap)
+    if args.hind_contact is not None:
+        if args.hind_contact > 0 or not args.terrain:
+            raise SystemExit("--hind_contact needs --terrain and a negative weight")
+        env_cfg.terrain.hind_contact = float(args.hind_contact)
+    if args.gap_anchor is not None:
+        if not args.skill_obs:
+            raise SystemExit("--gap_anchor needs --skill_obs (the gap zone is read from the skill input)")
+        train_cfg.ppo.anchor_checkpoint, train_cfg.ppo.anchor_coef = args.gap_anchor[0], float(args.gap_anchor[1])
     if args.alive_cmd_ref is not None:
         if args.alive_cmd_ref <= 0:
             raise SystemExit("--alive_cmd_ref must be > 0")

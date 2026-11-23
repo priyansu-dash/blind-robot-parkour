@@ -26,8 +26,9 @@ Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 b
 | F | screened: gap terms tied with plain continued training in 400 updates; continued training starts to solve wide gaps (L7–9 up to 0.35); fade 0.5 breaks the policy |
 | skill switch | BEST (walking, hurdles, steps, narrow gaps) + WIDE (gaps ≥ 20 cm): best overall; gap at 1.6 m/s L7 0.82, L9 0.42; hurdles/steps = BEST; route 1.00 (`F_gaps.md` §7) |
 | G | trained (23 Nov): 3-hour run with adaptive level windows + gap terms (O2) beats the switch; hind-leg scrape fix (H2, `--feet_stumble -5 1.5 --hind_clearance 2.5`) = **best policy `logs/a1_H2_stumble_clear/20261123_150152/ckpt_002500.pt`**: obstacle 0.950 (0.5–0.8 m/s), 0.952 at 1.6 m/s, route 1.00 (`G_adaptive_curriculum.md` §3–5) |
+| hind-leg fix 2 | whole-hind-leg contact penalty + gap anchor (`--hind_contact`, `--gap_anchor`): **final policy `logs/a1_K1_hind5/20261123_173024/ckpt_001000.pt`** (fewer contacts and falls at 1.6 m/s, gaps unchanged; `G_adaptive_curriculum.md` §6) |
 | distillation | DAgger student of the switch (`distill.py`): narrow gaps 0.82 vs 0.95, not adopted (`F_gaps.md` §8) |
-| H | script ready |
+| H | **done**: final gate on seeds 50000+ with K1/1000: obstacle 0.938, L6–9 0.96, route 1.00 at 0.5–0.8 m/s; 0.971 at 1.6 m/s (`H_gate.md`) |
 
 ## Protocol (same for every segment)
 
@@ -51,5 +52,6 @@ Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 b
 | `scripts/summarize.py` | comparison tables from `eval_terrain.py` and `eval_waypoint_iter2.py` outputs |
 | `scripts/gate_H.sh CKPT` | final gate |
 | `scripts/chain_overnight.sh BASE` | two 3-hour fine-tunes (O1, O2) and selection |
+| `scripts/chain_hind2.sh` | whole-hind-leg penalty with gap anchor (K1, K2) and selection |
 | `scripts/chain_hind.sh` | hind-leg scrape fine-tunes (H1, H2) and selection |
 | `../distill.py` | distil a `.switch.json` into one network (DAgger) |

@@ -1099,11 +1099,32 @@ class A1FlatEnv:
             else:
                 total += sum(posture.values())
             rew_dict.update(posture)
+        w_hind = float(getattr(tc, "hind_contact", 0.0)) if tc is not None else 0.0
+        if w_hind and t is not None and t.kind in tuple(getattr(tc, "hind_contact_types", ("hurdle", "step"))):
+            hind_term = w_hind * float(self._hind_face_contacts()) * dt
+            self._posture_unclipped = getattr(self, "_posture_unclipped", 0.0) + hind_term
+            rew_dict["hind_contact"] = hind_term
         if edge_term:
             # Like the posture terms, after the >= 0 clip so that it always acts.
             self._posture_unclipped = getattr(self, "_posture_unclipped", 0.0) + edge_term
             rew_dict["feet_edge"] = edge_term
         return total, rew_dict
+
+    def _hind_face_contacts(self) -> int:
+        """Number of hind-leg geoms (thigh, calf, foot of RL/RR) touching a near-vertical terrain face."""
+        if not hasattr(self, "_hind_geoms"):
+            self._hind_geoms = set()
+            for gi in range(self.model.ngeom):
+                body = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, int(self.model.geom_bodyid[gi])) or ""
+                if body[:2] in ("RL", "RR") and "hip" not in body:
+                    self._hind_geoms.add(gi)
+        hit = set()
+        for ci in range(self.data.ncon):
+            con = self.data.contact[ci]
+            for g, o in ((con.geom1, con.geom2), (con.geom2, con.geom1)):
+                if g in self._hind_geoms and self._terrain.is_terrain_geom(o) and abs(float(con.frame[2])) < 0.5:
+                    hit.add(g)
+        return len(hit)
 
     def _foot_stumble(self) -> float:
         """1.0 if any foot pushes on terrain with horizontal force > stumble_ratio x vertical force

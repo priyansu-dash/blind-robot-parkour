@@ -468,6 +468,10 @@ class TerrainConfig:
     adaptive_down: float = 0.30     # cross rate at the top level below which it drops by one
     adaptive_min_n: int = 20        # episodes at the top level needed for a decision
     adaptive_cooldown: int = 10     # updates between two changes of one type (trust region)
+    # Hind-leg contact penalty: per second, hind_contact x number of hind thigh/calf/foot geoms
+    # touching a near-vertical obstacle face (|n_z| < 0.5), on hind_contact_types only (0 = off).
+    hind_contact: float = 0.0
+    hind_contact_types: Tuple[str, ...] = ("hurdle", "step")
     uniform_levels: bool = False    # distillation: draw every episode's level uniformly from 0 .. num_levels-1
 
 
@@ -551,6 +555,9 @@ class PPOConfig:
     # finishing is worth less than walking slowly, most of all at low speed commands
     # (phase_5_plus/B_run_up_speed.md section 8).
     success_bootstrap: bool = False
+    # Anchor (off by default): MSE between the action mean and a frozen reference policy on gap-zone states.
+    anchor_checkpoint: str = ""
+    anchor_coef: float = 0.0
     # Optimisation
     num_learning_epochs: int  = 5
     num_mini_batches: int     = 4

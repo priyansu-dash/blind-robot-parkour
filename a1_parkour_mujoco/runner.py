@@ -157,6 +157,14 @@ class OnPolicyRunner:
             lam                   = ppo_cfg.lam,
             device                = device,
         )
+        self.ppo.anchor_policy, self.ppo.anchor_coef = None, 0.0
+        anchor_path = getattr(ppo_cfg, "anchor_checkpoint", "")
+        if anchor_path and float(getattr(ppo_cfg, "anchor_coef", 0.0)) > 0.0:
+            from .switch_policy import build_policy, JUMP_INDEX
+            self.ppo.anchor_policy = build_policy(anchor_path, env.obs_dim, env.action_dim)
+            self.ppo.anchor_coef = float(ppo_cfg.anchor_coef)
+            self.ppo.anchor_mask = lambda o: o[:, JUMP_INDEX] > 0.5      # gap zones (skill jump flag)
+            print(f"  [OK] Gap anchor: {anchor_path} (coef {self.ppo.anchor_coef})")
         self.ppo.init_storage(
             num_envs         = env.num_envs,
             num_steps_per_env= ppo_cfg.num_steps_per_env,

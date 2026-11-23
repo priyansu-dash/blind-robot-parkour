@@ -3,7 +3,7 @@
 # Usage: gate_H.sh FINAL_CKPT
 # Compares against s44/650 (previous best), the segment-A winner and the zero-residual gait
 # generator on the reserved seeds, at the standard commands (0.5-0.8 m/s) and at the
-# checkpoint's level-tied commands, plus the flat route suite.
+# checkpoint's level-tied commands, at a fixed 1.6 m/s (levels 6-9), plus the flat route suite.
 set -eu
 cd "$(dirname "$0")/../.."
 PY=/home/pd-2407/miniconda3/envs/drone_env/bin/python
@@ -16,6 +16,8 @@ $PY eval_terrain.py --final_test --seed_base 50000 --episodes 40 --workers 24 \
   --checkpoints $FINAL $A_WIN $BEST --cpg_reference $P4 --out $TV/H_final
 $PY eval_terrain.py --final_test --seed_base 50000 --episodes 40 --workers 24 --level_cmd \
   --checkpoints $FINAL --out $TV/H_final_lvlcmd
+$PY eval_terrain.py --final_test --seed_base 50000 --episodes 40 --workers 24 --cmd_range 1.6 1.6 \
+  --types hurdle step gap --levels 6 7 8 9 --checkpoints $FINAL --out $TV/H_final_v16
 $PY eval_waypoint_iter2.py --final_test --seed_base 50000 --episodes 40 --workers 24 --cmd_range 0.5 0.8 \
   --checkpoints $P4 $FINAL $A_WIN $BEST --out $V/H_final_flat
 $PY phase_5_plus/scripts/summarize.py --terrain $TV/H_final --route $V/H_final_flat > $TV/H_final/table.md

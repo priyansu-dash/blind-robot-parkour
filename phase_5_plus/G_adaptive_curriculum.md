@@ -80,3 +80,32 @@ O2/6000 (not in the table): obstacle 0.900, gaps 1.00/0.95/0.93/0.55, route 1.00
 2. **The O2 policy is faster, not higher.** Approach speed at hurdle L6 rises from 0.78 to about 1.1 m/s; the peak base height over the obstacle stays at about 0.21 m. Obstacles are crossed with long, fast strides, not a ballistic jump.
 3. **Hind-leg scrapes at speed.** Fixed in part by the stronger stumble penalty with a lower force ratio, plus a stronger hind-clearance reward (H2). Contacts drop by 15–30 %, falls by about 40 %, and gaps improve as well, but 2–4 contacts per episode remain on levels 6–9.
 4. **Selection noise.** H1/3000 led the 1.6 m/s selection (20 episodes per cell) but was the weakest H checkpoint in confirmation; H2/2500 was the most consistent. Confirmation on 40 episodes per cell was needed to pick.
+
+## 6. Whole-hind-leg contact penalty with a gap anchor (23 November, evening)
+
+**Diagnosis** (H2/2500, 1.6 m/s, hurdle and step L6–9, 20 episodes per cell, every leg–face contact logged): hind legs make 7.7–7.8 face contacts per episode on both hurdles and steps, front legs 4.7 (hurdle) and 0.8 (step). Most hind contacts are the **calf (3.8–3.9 per episode) and thigh (1.0–2.1)**, at about 65–75 % of the obstacle height, while the foot is already 0.12–0.26 m above the ground. The foot-height clearance reward is met; the shin and knee, which trail behind the foot, hit the face. Each contact costs 0.3–0.5 m/s for a moment.
+
+**Code** (all off by default; old checkpoints replay bit-identically, 60/60 episodes):
+- `--hind_contact W`: per second, W × number of hind thigh/calf/foot geoms touching a near-vertical terrain face (|n_z| < 0.5), on hurdles and steps only (`terrain.hind_contact`, `hind_contact_types`).
+- `--gap_anchor CKPT COEF`: PPO loss term COEF × ‖μ − μ_ref‖² on states with the gap skill flag set (`ppo.anchor_checkpoint`, `anchor_coef`). Gap behaviour stays close to the reference while hurdles and steps change.
+- Tests: `test_hind_anchor.py`.
+
+**Runs** (`scripts/chain_hind2.sh`): fine-tunes of H2/2500 with its flags, gap anchor H2/2500 with coefficient 1.0, gap share 25 %, 1.5 h each: K1 `--hind_contact -5`, K2 `--hind_contact -15`.
+
+**Confirmation** (seeds 40000+, 40 episodes per cell):
+
+| | H2/2500 | **K1/1000** | K1/2000 |
+|---|---|---|---|
+| 1.6 m/s: obstacle / hits / falls | 0.952 / 3.92 / 0.016 | 0.948 / **3.23 / 0.009** | 0.915 / 3.00 / 0.044 |
+| 1.6 m/s gap L6–9 | 0.97/0.95/0.93/0.90 | 0.93/0.97/0.97/0.85 | 0.97/0.95/0.95/0.80 |
+| 0.5–0.8: obstacle / hits | 0.950 / 2.28 | **0.958** / 2.68 | 0.950 / 2.45 |
+| 0.5–0.8 gap L0/3/6/9 | 1.00/0.88/0.85/0.78 | 1.00/0.97/0.88/0.85 | 0.90/0.93/0.90/0.80 |
+| level-tied obstacle | 0.975 | 0.960 | 0.956 |
+| route suite | 1.00 | 1.00 | 1.00 |
+
+K2 (−15) gave no checkpoint better than H2 in selection (hits 2.6–3.9 at 1.6 m/s).
+
+**Findings.**
+1. The gap anchor holds gap performance in every setting.
+2. The contact penalty has a small effect: K1/1000 has about 18 % fewer hurdle/step contacts and fewer falls at 1.6 m/s, and slightly more light contacts at 0.5–0.8 m/s. A stronger weight did not help; the contacts did not fall during training. The remaining contacts come from the hind-leg geometry at speed and likely need a different hind swing or a real jump.
+3. **Final policy: K1/1000** (`logs/a1_K1_hind5/20261123_173024/ckpt_001000.pt`). In the viewer it crosses hurdles and steps at 1.6 m/s without the visible stumble, with the same gap performance as H2/2500.

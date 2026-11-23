@@ -468,6 +468,7 @@ class TerrainConfig:
     adaptive_down: float = 0.30     # cross rate at the top level below which it drops by one
     adaptive_min_n: int = 20        # episodes at the top level needed for a decision
     adaptive_cooldown: int = 10     # updates between two changes of one type (trust region)
+    uniform_levels: bool = False    # distillation: draw every episode's level uniformly from 0 .. num_levels-1
 
 
 @dataclass

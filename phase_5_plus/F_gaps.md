@@ -143,3 +143,20 @@ SW=logs/a1_SW_best_wide20/spec/best_wide20.switch.json
 python viz_height_scan.py --course gap --level 7 --checkpoint $SW --cmd_vel 1.6
 python viz_height_scan.py --course hurdle --level 9 --checkpoint $SW --cmd_vel 0.8
 ```
+
+
+## 8. Distilling the switch into one network (23 November)
+
+**Code:** `distill.py` (DAgger). The student has the teachers' architecture and starts from BEST. Each update: 24 steps in 256 environments with the teacher's action executed with probability β (linear to 0), every visited observation labelled with the switch's action, then minibatch regression on a 400k-sample FIFO buffer. Options: `--gap_weight` (loss weight in gap zones), `--weight_all_gaps`, `--uniform_levels` (new `terrain.uniform_levels`: every episode draws its level uniformly from 0–9; off by default). Checkpoints have the usual format.
+
+**Runs and confirmation** (seeds 40000+, 40 episodes per cell), gap success at 0.5–0.8 m/s, L0/3/6/9 (switch: 0.95/0.65/0.35/0.20):
+
+| run | change | best checkpoint | gap | flat route |
+|---|---|---|---|---|
+| DS (1000 updates) | gap weight 3 where the gap teacher acts | 1000 | 0.62/0.53/0.40/0.12 | 1.00 |
+| DS2 (from DS/1000) | weight on all gap-zone states | 1000 | 0.55/0.53/0.35/0.12 | 1.00 |
+| DS3 (from DS/1000) | uniform levels | 500 | 0.82/0.72/0.38/0.15 | 1.00 |
+
+**Diagnosis** (40 gap-L0 episodes, student driving): before the gap the student matches the switch (action MSE 0.0001); in the gap zone it matches WIDE (MSE 0.01–0.02) instead of BEST (0.07–0.11), on a 5 cm gap where the switch uses BEST. Cause: the terrain curriculum starts at level 4 and promotes, so narrow gaps are almost absent from the data, and the student learns "gap zone → WIDE" without using the size input. Uniform levels raise gap L0 from 0.62 to 0.82, still below 0.95.
+
+**Outcome:** not adopted. The long RL run with adaptive levels (`G_adaptive_curriculum.md` §3–5) gives a single network that beats the switch overall.

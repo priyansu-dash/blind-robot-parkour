@@ -13,7 +13,7 @@ Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 b
 | G | adaptive per-type level windows | [G_adaptive_curriculum.md](G_adaptive_curriculum.md) |
 | H | final gate on the reserved seeds | [H_gate.md](H_gate.md) |
 
-## Status (22 November, evening)
+## Status (23 November)
 
 | segment | state |
 |---|---|
@@ -25,7 +25,8 @@ Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 b
 | E | a fade of 0.6 collapses; 0.3 (E2) trains and is the best arm by a small margin |
 | F | screened: gap terms tied with plain continued training in 400 updates; continued training starts to solve wide gaps (L7–9 up to 0.35); fade 0.5 breaks the policy |
 | skill switch | BEST (walking, hurdles, steps, narrow gaps) + WIDE (gaps ≥ 20 cm): best overall; gap at 1.6 m/s L7 0.82, L9 0.42; hurdles/steps = BEST; route 1.00 (`F_gaps.md` §7) |
-| G | code done and tested, not trained |
+| G | trained (23 Nov): 3-hour run with adaptive level windows + gap terms (O2) beats the switch; hind-leg scrape fix (H2, `--feet_stumble -5 1.5 --hind_clearance 2.5`) = **best policy `logs/a1_H2_stumble_clear/20261123_150152/ckpt_002500.pt`**: obstacle 0.950 (0.5–0.8 m/s), 0.952 at 1.6 m/s, route 1.00 (`G_adaptive_curriculum.md` §3–5) |
+| distillation | DAgger student of the switch (`distill.py`): narrow gaps 0.82 vs 0.95, not adopted (`F_gaps.md` §8) |
 | H | script ready |
 
 ## Protocol (same for every segment)
@@ -49,3 +50,6 @@ Phase 5 ended with a policy that crosses hurdles and steps up to about level 6 b
 | `scripts/select.sh SEG GLOB` | waits for the segment's training to finish, then runs selection |
 | `scripts/summarize.py` | comparison tables from `eval_terrain.py` and `eval_waypoint_iter2.py` outputs |
 | `scripts/gate_H.sh CKPT` | final gate |
+| `scripts/chain_overnight.sh BASE` | two 3-hour fine-tunes (O1, O2) and selection |
+| `scripts/chain_hind.sh` | hind-leg scrape fine-tunes (H1, H2) and selection |
+| `../distill.py` | distil a `.switch.json` into one network (DAgger) |

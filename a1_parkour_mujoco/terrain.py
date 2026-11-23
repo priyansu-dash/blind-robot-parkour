@@ -192,6 +192,8 @@ class ObstacleTerrain:
             # Global NumPy stream (seeded by train.py / the evaluator), like route sampling.
             kind = self.cfg.types[int(np.random.choice(len(self.cfg.types), p=self._probs))]
         level = self.levels[kind]
+        if getattr(self.cfg, "uniform_levels", False) and self.cfg.fixed_level < 0:
+            level = int(np.random.randint(self.cfg.num_levels))
         if level_tops and kind in level_tops and self.cfg.fixed_level < 0:
             level = sample_window_level(int(level_tops[kind]), np.random.random(), np.random.random())
         self.apply(kind, level)

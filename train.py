@@ -171,6 +171,8 @@ def get_args() -> argparse.Namespace:
                    help="Segment F: per-second penalty per foot below the surface inside the gap (negative, e.g. -2)")
     p.add_argument("--adaptive_levels", type=float, nargs=4, default=None, metavar=("UP", "DOWN", "MIN_N", "COOLDOWN"),
                    help="Segment G: per-type level windows set by the runner (e.g. 0.65 0.3 20 10)")
+    p.add_argument("--feet_stumble", type=float, nargs=2, default=None, metavar=("W", "RATIO"),
+                   help="terrain feet_stumble weight (default -1.0) and horizontal/vertical force ratio (default 4.0)")
     p.add_argument("--no_stall_terminate", action="store_true",
                    help="Terrain reward without the anti-stall termination (ablation)")
     p.add_argument("--freeze_actor", action="store_true",
@@ -291,6 +293,11 @@ def train(args: argparse.Namespace):
                 setattr(env_cfg.terrain, field, float(getattr(args, flag)))
         if args.no_stall_terminate:
             env_cfg.terrain.stall_terminate = False
+        if args.feet_stumble is not None:
+            w, ratio = args.feet_stumble
+            if w > 0 or ratio <= 0:
+                raise SystemExit("--feet_stumble needs W <= 0 and RATIO > 0")
+            env_cfg.terrain.feet_stumble, env_cfg.terrain.stumble_ratio = float(w), float(ratio)
     elif args.terrain_reward:
         raise SystemExit("--terrain_reward requires --terrain")
     if args.privileged_critic:

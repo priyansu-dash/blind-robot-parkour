@@ -1,4 +1,5 @@
 """Evaluate a snapshot of saved waypoint checkpoints without touching training."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import contextlib
 from datetime import datetime
 import json

@@ -256,8 +256,8 @@ Reserved-seed note: while testing the commands on 9 November, two throwaway chec
 ## 8. Reproduction
 
 ```bash
-python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools   # 60 tests
-python test_audit_fixes.py
-python eval_waypoint_iter2.py --checkpoints <ckpt.pt> --episodes 40 --seed_base 40000 --out logs/waypoint_v2_validation/<name>
-python check_gate.py logs/waypoint_v2_validation/<name>
+python -m unittest discover -s tests -t .   # 60 tests
+python tests/test_audit_fixes.py
+python scripts/eval_waypoint_iter2.py --checkpoints <ckpt.pt> --episodes 40 --seed_base 40000 --out logs/waypoint_v2_validation/<name>
+python scripts/check_gate.py logs/waypoint_v2_validation/<name>
 ```

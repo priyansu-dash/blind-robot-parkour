@@ -133,7 +133,7 @@ ALL AUDIT FIX REGRESSION TESTS PASSED SUCCESSFULLY!
 ============================================================
 ```
 
-In addition, [`verify_setup.py --full`](../verify_setup.py) passed all gate checks (Gate 0 simulator verification, Gate 1 kinematics & joint mapping, observation dimension checks, and smoke PPO updates).
+In addition, [`verify_setup.py --full`](../scripts/verify_setup.py) passed all gate checks (Gate 0 simulator verification, Gate 1 kinematics & joint mapping, observation dimension checks, and smoke PPO updates).
 
 ---
 
@@ -237,20 +237,20 @@ To reproduce and visualize the crowned champions:
 
 ```powershell
 # 1. Evaluate Grand Champion (1.0 m/s tracking - 1.018 m/s achieved, 100% survival):
-python evaluate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt --cmd_vel 1.0 --num_episodes 5
+python scripts/evaluate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt --cmd_vel 1.0 --num_episodes 5
 
 # 2. Evaluate Sprint Champion (1.2 m/s command - 1.71 m/s achieved, peaks at 2.42 m/s):
-python evaluate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_001000.pt --cmd_vel 1.2 --num_episodes 5
+python scripts/evaluate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_001000.pt --cmd_vel 1.2 --num_episodes 5
 
 # 3. Evaluate Precision Cruise Champion (0.8 m/s command - 16.2 deg yaw deviation):
-python evaluate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_000800.pt --cmd_vel 0.8 --num_episodes 5
+python scripts/evaluate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_000800.pt --cmd_vel 0.8 --num_episodes 5
 
 # 4. Interactive MuJoCo GUI Simulation:
-python simulate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt --cmd_vel 1.0
+python scripts/simulate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt --cmd_vel 1.0
 
 # 5. Record Animated GIFs:
-python simulate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt --cmd_vel 1.0 --record --output media/iteration-18_ckpt400_1.0ms.gif --duration 6.0
-python simulate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_001000.pt --cmd_vel 1.2 --record --output media/iteration-18_ckpt1000_1.2ms.gif --duration 6.0
+python scripts/simulate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_000400.pt --cmd_vel 1.0 --record --output media/iteration-18_ckpt400_1.0ms.gif --duration 6.0
+python scripts/simulate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/ckpt_001000.pt --cmd_vel 1.2 --record --output media/iteration-18_ckpt1000_1.2ms.gif --duration 6.0
 ```
 
 ### Visual Demonstration Archive

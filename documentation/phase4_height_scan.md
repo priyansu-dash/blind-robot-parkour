@@ -58,7 +58,7 @@ In the A1 XML, the robot's collision geoms are in **group 0**, the same group as
 
 ## 3. Verification
 
-### New tests: `python -m unittest test_height_scan -v` → **15/15 OK**
+### New tests: `python -m unittest discover -s tests -t . -v` → **15/15 OK**
 
 | Test | What it checks |
 |---|---|
@@ -82,8 +82,8 @@ In the A1 XML, the robot's collision geoms are in **group 0**, the same group as
 I recorded a 300-step seeded trajectory with random actions, resets included, using the `HEAD` versions of `env.py`/`config.py` and again with the modified files. The SHA-256 of all observations and rewards matches for both the flat (46-dim) and waypoint (47-dim) defaults. Existing checkpoints are not in this checkout (`logs/` is git-ignored), so loading was tested via the legacy-config test rather than with 3200/3800 directly.
 
 ### Existing regression suites
-- `python -m unittest test_waypoints test_waypoint_viewer -v`: **13/13 OK**
-- `python test_audit_fixes.py`: **all 8 checks PASS**
+- `python -m unittest discover -s tests -t . -v`: **13/13 OK**
+- `python tests/test_audit_fixes.py`: **all 8 checks PASS**
 
 The subprocess `VecA1FlatEnv` (4 workers) with the scan enabled gives (4, 179) observations, all finite.
 

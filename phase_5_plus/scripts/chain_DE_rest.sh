@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 PY=/home/pd-2407/miniconda3/envs/drone_env/bin/python
 QPID=$1
 while kill -0 "$QPID" 2>/dev/null; do
-  pid=$(pgrep -f '^/home/pd-2407/miniconda3/envs/drone_env/bin/python train.py .*--experiment a1_E1_fade_s4[3]')
+  pid=$(pgrep -f '^/home/pd-2407/miniconda3/envs/drone_env/bin/python scripts/train.py .*--experiment a1_E1_fade_s4[3]')
   [ -n "$pid" ] && { kill $pid; echo "=== $(date +%H:%M) skipped E1_fade s43"; }
   sleep 15
 done
@@ -16,7 +16,7 @@ phase_5_plus/scripts/train_queue.sh E2 "$BASE" "$SPEED --cmd_range 0.4 0.8 --ali
   "E2_fade03::--cpg_fade 0.3 --cpg_fade_sched 0 600"
 for mode in "" "--level_cmd"; do
   out=logs/terrain_validation/DE_select${mode:+_lvlcmd}
-  $PY eval_terrain.py --runs "logs/a1_DE0_*" "logs/a1_D1_*" "logs/a1_E1_*" "logs/a1_DE1_*" "logs/a1_E2_*" --every 50 \
+  $PY scripts/eval_terrain.py --runs "logs/a1_DE0_*" "logs/a1_D1_*" "logs/a1_E1_*" "logs/a1_DE1_*" "logs/a1_E2_*" --every 50 \
     --levels 0 3 5 6 8 9 --episodes 10 --seed_base 30000 --workers 24 $mode --out $out
   $PY phase_5_plus/scripts/summarize.py --terrain $out --select --top 20 > $out/table.md
 done

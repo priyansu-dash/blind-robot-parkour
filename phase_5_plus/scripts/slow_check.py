@@ -20,9 +20,9 @@ prefix = sys.argv[2] if len(sys.argv) > 2 else f"slow_check_{run}"
 route_out = f"logs/waypoint_v2_validation/{prefix}"
 terr_out = f"logs/terrain_validation/{prefix}"
 quiet = dict(check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-subprocess.run([sys.executable, "eval_waypoint_iter2.py", "--seed_base", "30000", "--episodes", "10",
+subprocess.run([sys.executable, "scripts/eval_waypoint_iter2.py", "--seed_base", "30000", "--episodes", "10",
                 "--cmd_range", "0.5", "0.8", "--workers", "24", "--checkpoints", ckpt, "--out", route_out], **quiet)
-subprocess.run([sys.executable, "eval_terrain.py", "--checkpoints", ckpt, "--types", "hurdle", "step", "--levels", "6",
+subprocess.run([sys.executable, "scripts/eval_terrain.py", "--checkpoints", ckpt, "--types", "hurdle", "step", "--levels", "6",
                 "--episodes", "20", "--seed_base", "30000", "--workers", "24", "--level_cmd", "--out", terr_out], **quiet)
 route = list(json.load(open(os.path.join(route_out, "summary.json")))["summary"].values())[0]
 terr = list(json.load(open(os.path.join(terr_out, "summary.json")))["summary"].values())[0]["by_type"]

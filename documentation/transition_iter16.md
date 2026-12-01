@@ -78,11 +78,11 @@ To save time and transition immediately to Phase 2 (obstacles and parkour), two 
   - **High returns:** Mean return +41.98, peak return +67.71.
 * **To visualize in MuJoCo GUI:**
   ```powershell
-  python simulate.py --checkpoint "logs/a1_speed_curriculum_v4/20261019_201436/ckpt_007999.pt" --freq 3.5
+  python scripts/simulate.py --checkpoint "logs/a1_speed_curriculum_v4/20261019_201436/ckpt_007999.pt" --freq 3.5
   ```
 * **To run headless evaluation:**
   ```powershell
-  python evaluate.py --checkpoint "logs/a1_speed_curriculum_v4/20261019_201436/ckpt_007999.pt" --num_episodes 10
+  python scripts/evaluate.py --checkpoint "logs/a1_speed_curriculum_v4/20261019_201436/ckpt_007999.pt" --num_episodes 10
   ```
 
 ---
@@ -95,11 +95,11 @@ To save time and transition immediately to Phase 2 (obstacles and parkour), two 
   - **80% 1,000-step survival rate.**
 * **To visualize in MuJoCo GUI:**
   ```powershell
-  python simulate.py --checkpoint "logs/a1_speed_curriculum_v4/20261021_153052/ckpt_010000.pt" --freq 3.5
+  python scripts/simulate.py --checkpoint "logs/a1_speed_curriculum_v4/20261021_153052/ckpt_010000.pt" --freq 3.5
   ```
 * **To run headless evaluation:**
   ```powershell
-  python evaluate.py --checkpoint "logs/a1_speed_curriculum_v4/20261021_153052/ckpt_010000.pt" --num_episodes 10
+  python scripts/evaluate.py --checkpoint "logs/a1_speed_curriculum_v4/20261021_153052/ckpt_010000.pt" --num_episodes 10
   ```
 
 ---

@@ -23,9 +23,10 @@ reserved and requires --final_test.
 Speed commands default to 0.5-0.8 m/s, the specification the Phase 3 gate passed under; labels carry
 the range.
 
-    python eval_terrain.py --checkpoints <ckpt.pt> [...] --out logs/terrain_validation/<name>
-    python eval_terrain.py --runs "logs/a1_terrain_*" --every 100 --out ...
+    python scripts/eval_terrain.py --checkpoints <ckpt.pt> [...] --out logs/terrain_validation/<name>
+    python scripts/eval_terrain.py --runs "logs/a1_terrain_*" --every 100 --out ...
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import copy
 import csv

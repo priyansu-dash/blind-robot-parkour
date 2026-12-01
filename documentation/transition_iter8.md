@@ -286,4 +286,4 @@ Once the robot is reliably running at ≥ 1.0 m/s on flat ground:
 ---
 
 *Previous: [`transition_iter7.md`](transition_iter7.md)*
-*Implementation plan: [`../Extreme Parkour Teacher Policy in Isaac Lab Implementation Plan.md`](../Extreme Parkour Teacher Policy in Isaac Lab Implementation Plan.md)*
+*Implementation plan: [`implementation_plan.md`](implementation_plan.md)*

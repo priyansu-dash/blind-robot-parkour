@@ -12,10 +12,11 @@ Seeds
 
 Usage
 -----
-python eval_waypoint_iter2.py --runs logs/a1_waypoint_v2_* --episodes 10 --out logs/waypoint_v2_validation
-python eval_waypoint_iter2.py --checkpoints path/a.pt path/b.pt --episodes 10 --out ...
-python eval_waypoint_iter2.py --cpg_reference path/any_waypoint_ckpt.pt ...   # zero-residual baseline
+python scripts/eval_waypoint_iter2.py --runs logs/a1_waypoint_v2_* --episodes 10 --out logs/waypoint_v2_validation
+python scripts/eval_waypoint_iter2.py --checkpoints path/a.pt path/b.pt --episodes 10 --out ...
+python scripts/eval_waypoint_iter2.py --cpg_reference path/any_waypoint_ckpt.pt ...   # zero-residual baseline
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import copy
 import csv

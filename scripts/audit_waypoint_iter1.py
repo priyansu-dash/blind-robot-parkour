@@ -1,4 +1,5 @@
 """Independent, episode-seeded confirmation and generalization checks. No training."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import copy
 import csv
 import dataclasses

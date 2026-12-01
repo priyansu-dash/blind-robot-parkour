@@ -10,8 +10,9 @@ Verifies:
   5. One-step PPO policy rollout & gradient update
 
 Usage:
-    python verify_setup.py [--model_path PATH]
+    python scripts/verify_setup.py [--model_path PATH]
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 
 import argparse
 import sys

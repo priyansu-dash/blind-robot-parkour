@@ -12,8 +12,8 @@ COMMON="--waypoints --random_routes --no_route_curriculum --route_level 1.0 --he
   --num_envs 256 --num_workers 24 --torch_threads 4 --privileged_critic"
 SPEED="--level_cmd 1.5 --sprint 0.2 1.5 --speed_gate 1.0 0.1 0.85 100"
 for s in 42 43; do
-  $PY train.py $COMMON --seed $s --experiment a1_B0_ctrl_s$s
-  $PY train.py $COMMON $SPEED --seed $s --experiment a1_B1_speed_s$s
-  $PY train.py $COMMON $SPEED --posture_residual_scope obstacle --seed $s --experiment a1_B2_speedfree_s$s
+  $PY scripts/train.py $COMMON --seed $s --experiment a1_B0_ctrl_s$s
+  $PY scripts/train.py $COMMON $SPEED --seed $s --experiment a1_B1_speed_s$s
+  $PY scripts/train.py $COMMON $SPEED --posture_residual_scope obstacle --seed $s --experiment a1_B2_speedfree_s$s
 done
 echo "SEGMENT_B_DONE"

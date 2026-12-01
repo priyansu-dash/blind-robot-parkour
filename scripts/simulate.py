@@ -13,17 +13,18 @@ Two modes:
 
 Usage:
     # Scripted trot gait (walks immediately, no training needed):
-    python simulate.py
+    python scripts/simulate.py
 
     # Run a trained RL policy:
-    python simulate.py --checkpoint logs/a1_flat_walk/<timestamp>/latest.pt
+    python scripts/simulate.py --checkpoint logs/a1_flat_walk/<timestamp>/latest.pt
 
     # Click goals on a top-down map alongside the live 3D robot:
-    python simulate.py --type waypoint --checkpoint logs/a1_waypoint_v1/<timestamp>/ckpt_001600.pt
+    python scripts/simulate.py --type waypoint --checkpoint logs/a1_waypoint_v1/<timestamp>/ckpt_001600.pt
 
     # Record animated GIF:
-    python simulate.py --record --output walking_demo.gif --duration 5.0
+    python scripts/simulate.py --record --output walking_demo.gif --duration 5.0
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 
 import argparse
 import os

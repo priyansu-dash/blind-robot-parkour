@@ -18,7 +18,7 @@ for s in $SEEDS; do
   for arm in "$@"; do
     name=${arm%%::*}; flags=${arm#*::}
     echo "=== $(date +%H:%M) $name s$s: $flags"
-    $PY train.py $COMMON $flags --seed $s --experiment a1_${name}_s$s
+    $PY scripts/train.py $COMMON $flags --seed $s --experiment a1_${name}_s$s
   done
 done
 echo "SEGMENT_${SEG}_DONE"

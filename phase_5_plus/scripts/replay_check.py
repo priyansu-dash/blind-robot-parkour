@@ -20,7 +20,7 @@ ap.add_argument("--levels", nargs="+", default=["3", "6"])
 ap.add_argument("--episodes", type=int, default=10)
 a = ap.parse_args()
 with tempfile.TemporaryDirectory() as tmp:
-    subprocess.run([PY, "eval_terrain.py", "--checkpoints", a.checkpoint, "--types", *a.types, "--levels", *a.levels,
+    subprocess.run([PY, "scripts/eval_terrain.py", "--checkpoints", a.checkpoint, "--types", *a.types, "--levels", *a.levels,
                     "--episodes", str(a.episodes), "--seed_base", "40000", "--workers", "24", "--out", tmp],
                    check=True, stdout=subprocess.DEVNULL)
     new = list(csv.DictReader(open(os.path.join(tmp, "episodes.csv"))))

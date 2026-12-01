@@ -5,7 +5,7 @@ evaluate.py
 Evaluate a trained checkpoint.
 
 Usage:
-    python evaluate.py --checkpoint logs/a1_flat_walk/<timestamp>/latest.pt
+    python scripts/evaluate.py --checkpoint logs/a1_flat_walk/<timestamp>/latest.pt
                        [--num_episodes 50]
                        [--render]
                        [--model_path assets/a1/a1.xml]
@@ -18,6 +18,7 @@ Reports:
 
 Mirrors legged_gym/scripts/evaluate.py but for MuJoCo / CPU.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 
 import argparse
 import os

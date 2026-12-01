@@ -18,13 +18,13 @@ for arm in "K1_hind5::--hind_contact -5.0 --gap_anchor $BASE 1.0" \
            "K2_hind15::--hind_contact -15.0 --gap_anchor $BASE 1.0"; do
   name=${arm%%::*}; flags=${arm#*::}
   echo "=== $(date '+%F %H:%M') $name: $flags"
-  timeout --signal=INT 90m $PY train.py $COMMON $flags --experiment a1_$name
-  sleep 20; pkill -f "python train.py.*a1_$name"; sleep 5
+  timeout --signal=INT 90m $PY scripts/train.py $COMMON $flags --experiment a1_$name
+  sleep 20; pkill -f "python scripts/train.py.*a1_$name"; sleep 5
 done
 echo "=== $(date '+%F %H:%M') training done"
-$PY eval_terrain.py --runs logs/a1_K1_hind5 logs/a1_K2_hind15 --every 500 --checkpoints $BASE \
+$PY scripts/eval_terrain.py --runs logs/a1_K1_hind5 logs/a1_K2_hind15 --every 500 --checkpoints $BASE \
   --types hurdle step gap --levels 6 7 8 9 --cmd_range 1.6 1.6 --episodes 20 --seed_base 30000 --workers 24 \
   --out logs/terrain_validation/K_select_v16
-$PY eval_terrain.py --runs logs/a1_K1_hind5 logs/a1_K2_hind15 --every 500 --checkpoints $BASE \
+$PY scripts/eval_terrain.py --runs logs/a1_K1_hind5 logs/a1_K2_hind15 --every 500 --checkpoints $BASE \
   --levels 0 3 6 9 --episodes 10 --seed_base 30000 --workers 24 --out logs/terrain_validation/K_select
 echo "CHAIN_K_DONE $(date '+%F %H:%M')"

@@ -31,6 +31,7 @@ Per episode, `JumpTracker` records how the robot meets the obstacle:
 Edges, from the ObstacleTerrain geometry: hurdle front and back faces (x = obstacle_x -+ length/2),
 step edge (obstacle_x), gap lips (obstacle_x and obstacle_x + gap width).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import math
 
 import mujoco

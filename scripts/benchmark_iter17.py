@@ -5,6 +5,7 @@ benchmark_iter17.py
 Empirical evaluation of Iteration 17 checkpoints across multiple commanded velocities.
 Compares achieved forward speed, tracking error, survival rate, and heading drift.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 
 import os
 import glob

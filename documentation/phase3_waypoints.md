@@ -6,7 +6,7 @@ The implementation plan puts waypoint tracking before height sensing and obstacl
 
 Research basis: Cheng et al., Extreme Parkour with Legged Robots, https://arxiv.org/html/2309.14341v1, section 3.1 equations 1–2: normalize waypoint minus position and reward the world-velocity inner product capped at command speed. The implementation uses that term in waypoint mode while retaining this project's CPG and other reward regularizers. This is a staged MuJoCo adaptation, not a reproduction of the paper's terrain curriculum, ROA, scandots, depth distillation, or reported scores.
 
-Run: `python train.py --waypoints --num_envs 16 --max_iter 8000 --experiment a1_waypoint_v1`
+Run: `python scripts/train.py --waypoints --num_envs 16 --max_iter 8000 --experiment a1_waypoint_v1`
 
 The initial course is (2,0), (4,0.5), (6,0), radius 0.3 metres. Speed curriculum is disabled for this first navigation experiment. Saved environment config restores waypoint mode during evaluation. JSON reports course completion and waypoints reached. A timeout does not count as successful navigation.
 

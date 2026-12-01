@@ -140,8 +140,8 @@ WIDE is worse there: at 0.5–0.8 m/s hurdle L9 0.33 and step L9 0.78. The flat 
 
 ```bash
 SW=logs/a1_SW_best_wide20/spec/best_wide20.switch.json
-python viz_height_scan.py --course gap --level 7 --checkpoint $SW --cmd_vel 1.6
-python viz_height_scan.py --course hurdle --level 9 --checkpoint $SW --cmd_vel 0.8
+python scripts/viz_height_scan.py --course gap --level 7 --checkpoint $SW --cmd_vel 1.6
+python scripts/viz_height_scan.py --course hurdle --level 9 --checkpoint $SW --cmd_vel 0.8
 ```
 
 

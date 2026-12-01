@@ -5,7 +5,7 @@ train.py
 Entry point for teacher-policy training.
 
 Usage:
-    python train.py [options]
+    python scripts/train.py [options]
 
 Options:
     --num_envs INT      Number of parallel environments  (default: 8)
@@ -20,6 +20,7 @@ Options:
 
 Mirrors the interface of legged_gym/scripts/train.py but without Isaac Gym.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 
 import argparse
 import os

@@ -1,6 +1,6 @@
 """Tests for the Phase 5 terrain reward (terrain.shaping, train.py --terrain_reward).
 
-    python -m unittest test_terrain_reward -v
+    python -m unittest discover -s tests -t . -v
 """
 import copy
 import random

@@ -18,9 +18,10 @@ commands, sprint episodes, observation noise, domain randomization), with the ru
 teacher saw at its last update (speed cap, take-off prior weight 0). Checkpoints have the usual
 format, so eval_terrain.py, eval_waypoint_iter2.py and the viewer read them unchanged.
 
-    python distill.py --switch logs/a1_SW_best_wide20/spec/best_wide20.switch.json \
+    python scripts/distill.py --switch logs/a1_SW_best_wide20/spec/best_wide20.switch.json \
         --experiment a1_DS_switch_s42 --seed 42 --iters 600 --num_envs 256 --num_workers 24
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import copy
 import csv

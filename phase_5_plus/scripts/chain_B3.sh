@@ -12,7 +12,7 @@ $PY phase_5_plus/scripts/replay_check.py --ref logs/terrain_validation/A_confirm
 A_WIN=logs/a1_A1_priv_s42/20261120_192136/ckpt_000400.pt
 phase_5_plus/scripts/train_queue.sh B "$A_WIN" "" \
   "B3_speed2::--level_cmd 2.0 --sprint 0.2 2.0 --speed_gate 1.0 0.1 0.9 100 --speed_gate_relative"
-$PY eval_terrain.py --runs "logs/a1_B*" --every 50 --levels 0 3 5 6 8 9 --episodes 10 --seed_base 30000 \
+$PY scripts/eval_terrain.py --runs "logs/a1_B*" --every 50 --levels 0 3 5 6 8 9 --episodes 10 --seed_base 30000 \
   --workers 24 --out logs/terrain_validation/B_select
 $PY phase_5_plus/scripts/summarize.py --terrain logs/terrain_validation/B_select --select --top 15 \
   > logs/terrain_validation/B_select/table.md

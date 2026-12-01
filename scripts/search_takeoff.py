@@ -13,8 +13,9 @@ Grid (each value list can be overridden):
   push        calf extension of the push, front and hind [rad]
   hip         thigh extension during the push [rad]
 
-    python search_takeoff.py --checkpoint <ckpt.pt> --cmd 1.0 --out logs/terrain_validation/takeoff_search
+    python scripts/search_takeoff.py --checkpoint <ckpt.pt> --cmd 1.0 --out logs/terrain_validation/takeoff_search
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import itertools
 import json

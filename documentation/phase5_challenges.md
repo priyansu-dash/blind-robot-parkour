@@ -139,9 +139,9 @@ How results progressed (pooled success or crossing on hurdle and step L3–L6, a
 
 1. Unzip `a1_parkour_checkpoints_2026-11-13.zip` in the project root. The archive keeps the `logs/...` paths.
 2. Use the `drone_env` Python environment.
-3. Tests: `python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools test_terrain test_terrain_reward test_terrain_contact` (103 tests) and `python test_audit_fixes.py`.
+3. Tests: `python -m unittest discover -s tests -t .` (103 tests) and `python tests/test_audit_fixes.py`.
 4. Watch the best policy:
-   `python viz_height_scan.py --checkpoint logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt --course hurdle --level 6 --swing_per_leg`
+   `python scripts/viz_height_scan.py --checkpoint logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt --course hurdle --level 6 --swing_per_leg`
    - Use `--course step|gap|flat`, `--level 0..9`, `--seed N`, or `--record out.mp4`.
 5. Reproduce the training chain with `run_guide.md` §7.1 → §7.2 → §7.3 → §7.4 → §7.5. The final run's command, with `--terrain_initial_level 4`, is in handoff §18.
 6. **Running parallel rollout scripts:** call `torch.set_num_threads(1)` and set `OMP_NUM_THREADS=1` in each worker. Otherwise many workers on one machine slow each other down severely.

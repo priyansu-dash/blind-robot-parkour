@@ -1,11 +1,12 @@
 """Open-loop probe: score one checkpoint with terrain-config overrides, without training.
 
-    python probe_overrides.py --checkpoint <ckpt> --sets '{}' '{"cpg_fade": 0.5}' \
+    python scripts/probe_overrides.py --checkpoint <ckpt> --sets '{}' '{"cpg_fade": 0.5}' \
         --cells hurdle:3 hurdle:6 step:6 gap:3 --episodes 10 --out logs/terrain_validation/probe_x
 
 Every set is a JSON dict of TerrainConfig fields applied on top of the checkpoint's config; "{}" is
 the checkpoint as trained. Selection seeds only (below 40000).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import json
 import os

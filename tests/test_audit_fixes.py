@@ -9,6 +9,7 @@ Regression unit tests verifying all audit fixes:
 4. Continuous gait phase and observation clock synchronization without phase jump.
 5. Timeout bootstrapping uses terminal value and doesn't bootstrap on physical falls.
 """
+import os as _os, sys as _sys; _sys.path[:0] = [_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))] * 1 + [_os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'scripts')]
 
 import math
 import numpy as np

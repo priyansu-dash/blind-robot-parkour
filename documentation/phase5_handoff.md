@@ -116,30 +116,30 @@ COMMON="--waypoints --random_routes --no_route_curriculum --route_level 1.0 --he
 # Best configuration so far (not yet better than the parent): terrain reward without the stall rule, std cap, 3 seeds (~15 min).
 # Use it as the control arm when testing the swing-height change.
 for s in 42 43 44; do
-  python train.py $COMMON --terrain_reward --no_stall_terminate --std_cap 1.0 0.5 1000 \
+  python scripts/train.py $COMMON --terrain_reward --no_stall_terminate --std_cap 1.0 0.5 1000 \
       --seed $s --experiment a1_terrain_t1c_cap_s$s &
 done; wait
 
 # Selection (seeds 30000+), every 250th checkpoint
-python eval_terrain.py --runs "logs/a1_terrain_t1c_cap_s*" --every 250 --levels 0 3 6 --episodes 20 \
+python scripts/eval_terrain.py --runs "logs/a1_terrain_t1c_cap_s*" --every 250 --levels 0 3 6 --episodes 20 \
     --workers 20 --cmd_range 0.5 0.8 --out logs/terrain_validation/t1c_cap_select
 
 # Confirmation (seeds 40000+) against the parent and the zero-residual gait; replace <best...> with
 # the highest-scoring checkpoints from the selection summary
-python eval_terrain.py --seed_base 40000 --episodes 40 --levels 0 3 6 --workers 20 --cmd_range 0.5 0.8 \
+python scripts/eval_terrain.py --seed_base 40000 --episodes 40 --levels 0 3 6 --workers 20 --cmd_range 0.5 0.8 \
     --checkpoints $P <best1.pt> <best2.pt> --cpg_reference $P --out logs/terrain_validation/t1c_cap_confirm
 
 # Flat no-regression check (parent: 0.99)
-python eval_waypoint_iter2.py --seed_base 40000 --episodes 40 --cmd_range 0.5 0.8 --workers 16 \
+python scripts/eval_waypoint_iter2.py --seed_base 40000 --episodes 40 --cmd_range 0.5 0.8 --workers 16 \
     --checkpoints $P <best1.pt> --out logs/waypoint_v2_validation/t1c_cap_flat_check
 
 # Single-type curriculum (next step 4): flat + hurdle only
-python train.py $COMMON --terrain_reward --no_stall_terminate --std_cap 1.0 0.5 1000 \
+python scripts/train.py $COMMON --terrain_reward --no_stall_terminate --std_cap 1.0 0.5 1000 \
     --terrain_weights 0.3 0.7 0 0 --seed 42 --experiment a1_terrain_hurdle_only_s42
 
 # Tests
-python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools test_terrain test_terrain_reward
-python test_audit_fixes.py
+python -m unittest discover -s tests -t .
+python tests/test_audit_fixes.py
 ```
 
 `ttop` in run_guide §7.1 prints the best checkpoints from a `summary.json`.
@@ -230,14 +230,14 @@ Data: `logs/terrain_validation/parent_swing_confirm/`, `logs/terrain_validation/
 ```bash
 P=logs/a1_waypoint_scan_flat_s42/20261109_211615/ckpt_000700.pt
 for s in 42 43 44; do
-  python train.py --waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+  python scripts/train.py --waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
       --terrain_reward --no_stall_terminate --swing_boost --num_envs 64 \
       --init_from $P --max_iter 1500 --seed $s --cmd_range 0.5 0.8 --save_interval 100 --torch_threads 2 \
       --experiment a1_terrain_swing64_s$s &
 done; wait
-python eval_terrain.py --runs "logs/a1_terrain_swing64_s*" --every 100 --levels 0 3 6 --episodes 20 \
+python scripts/eval_terrain.py --runs "logs/a1_terrain_swing64_s*" --every 100 --levels 0 3 6 --episodes 20 \
     --workers 24 --cmd_range 0.5 0.8 --out logs/terrain_validation/swing64_select
-python eval_terrain.py --seed_base 40000 --episodes 40 --levels 0 3 6 --workers 24 --cmd_range 0.5 0.8 \
+python scripts/eval_terrain.py --seed_base 40000 --episodes 40 --levels 0 3 6 --workers 24 --cmd_range 0.5 0.8 \
     --checkpoints logs/a1_terrain_parent_swing/parent_swing.pt <top3 from select> \
     --out logs/terrain_validation/swing64_confirm
 ```
@@ -309,7 +309,7 @@ Always include **both** `--num_envs 64` and `--std_cap 1.0 0.5 1000` alongside `
 
 ```bash
 P=logs/a1_waypoint_scan_flat_s42/20261109_211615/ckpt_000700.pt
-python train.py --waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
+python scripts/train.py --waypoints --random_routes --no_route_curriculum --route_level 1.0 --height_scan --terrain \
     --terrain_reward --no_stall_terminate --swing_boost --num_envs 64 --std_cap 1.0 0.5 1000 \
     --init_from $P --max_iter 1500 --seed 42 --cmd_range 0.5 0.8 --save_interval 100 --torch_threads 2 \
     --experiment a1_terrain_swing64_cap_s42

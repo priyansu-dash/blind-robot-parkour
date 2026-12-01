@@ -3,7 +3,7 @@
 From the project folder:
 
 ```powershell
-python simulate.py --type waypoint --checkpoint "logs/a1_waypoint_v1/20261025_212847/ckpt_001600.pt"
+python scripts/simulate.py --type waypoint --checkpoint "logs/a1_waypoint_v1/20261025_212847/ckpt_001600.pt"
 ```
 
 The window has a top-down map on the left and the synchronized 3D robot on the right. The blue dot and heading arrow represent the robot. The solid blue trail shows actual movement; dashed lines show the planned route. Orange identifies the active goal; green goals have been reached. Goal circles show the checkpoint's acceptance radius. Positions are world coordinates in metres, with +X right and +Y up.
@@ -24,7 +24,7 @@ Clicks update the environment's waypoint list and refresh the policy input immed
 ## MP4 or GIF demo recording
 
 ```powershell
-python simulate.py --type waypoint --checkpoint "logs/a1_waypoint_v1/20261025_212847/ckpt_003200.pt" --record --duration 20 --fps 25 --seed 42 --output "media/my_waypoint_demo.mp4"
+python scripts/simulate.py --type waypoint --checkpoint "logs/a1_waypoint_v1/20261025_212847/ckpt_003200.pt" --record --duration 20 --fps 25 --seed 42 --output "media/my_waypoint_demo.mp4"
 ```
 
 This records the saved waypoint course as a two-panel video: route and trail on the left, the 3D robot on the right. It does not capture live mouse clicks. Choose a new output filename for each recording; existing videos are protected against overwriting. --duration is the maximum length. Waypoint recordings stop at the first success, heading failure, fall, or timeout, and show that outcome instead of silently resetting to another episode.

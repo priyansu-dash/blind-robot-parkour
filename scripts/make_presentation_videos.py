@@ -6,14 +6,15 @@ logs/waypoint_v2_validation/presentation_compare, seeds 40000+): for a before/af
 seed on which the newer policy succeeds and the older ones do not cross. Each title card prints the
 measured rates over all seeds of that cell, so the clip is shown next to the evidence.
 
-    python make_presentation_videos.py                 # all clips
-    python make_presentation_videos.py <clip name> ... # selected clips
+    python scripts/make_presentation_videos.py                 # all clips
+    python scripts/make_presentation_videos.py <clip name> ... # selected clips
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import csv, json, os, subprocess, sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = sys.executable
 OUT = f"{ROOT}/media/presentation/videos"
 os.chdir(ROOT)
@@ -113,7 +114,7 @@ waypoint("wide_right", [P3_IT2, P4], "phase4_blind_vs_scan_wide_right", differ=F
 def run(job):
     out = f"{OUT}/{job['name']}.mp4"
     env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
-    p = subprocess.run([PY, "make_comparison_videos.py", *job["args"], "--out", out],
+    p = subprocess.run([PY, "scripts/make_comparison_videos.py", *job["args"], "--out", out],
                        capture_output=True, text=True, env=env)
     return job["name"], p.returncode, (p.stdout + p.stderr).strip().splitlines()[-1:]
 

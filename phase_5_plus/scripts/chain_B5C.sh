@@ -16,7 +16,7 @@ phase_5_plus/scripts/train_queue.sh C "$A_WIN" "$BASE" \
   "C3_gapdemote::--gap_demote"
 for mode in "" "--level_cmd"; do
   out=logs/terrain_validation/B5C_select${mode:+_lvlcmd}
-  $PY eval_terrain.py --runs "logs/a1_B5_*" "logs/a1_C*" --every 50 --levels 0 3 5 6 8 9 --episodes 10 \
+  $PY scripts/eval_terrain.py --runs "logs/a1_B5_*" "logs/a1_C*" --every 50 --levels 0 3 5 6 8 9 --episodes 10 \
     --seed_base 30000 --workers 24 $mode --out $out
   $PY phase_5_plus/scripts/summarize.py --terrain $out --select --top 15 > $out/table.md
 done

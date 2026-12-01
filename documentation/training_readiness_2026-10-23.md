@@ -11,15 +11,15 @@ The benchmark records its seed, horizon, and episode count, reports tracking MAE
 ## Start a fresh run
 
 ```powershell
-python train.py --num_envs 16 --max_iter 8000 --experiment a1_audit_fixed_v1
+python scripts/train.py --num_envs 16 --max_iter 8000 --experiment a1_audit_fixed_v1
 ```
 
 Use a fresh experiment rather than resuming old checkpoints: input history, gait timing, exploration, reward, and PPO targets changed. This is a valid starting budget, not a guarantee of convergence at iteration 8000. Track actual speed error, episode completion, heading failure, and comparison with the zero-residual CPG baseline before declaring flat-ground completion.
 
 ```powershell
-python test_audit_fixes.py
-python verify_setup.py --full
-python evaluate.py --checkpoint logs/a1_audit_fixed_v1/<run>/latest.pt --cmd_vel 0.8 --num_episodes 50 --seed 42 --output evaluation_seed42.json
+python tests/test_audit_fixes.py
+python scripts/verify_setup.py --full
+python scripts/evaluate.py --checkpoint logs/a1_audit_fixed_v1/<run>/latest.pt --cmd_vel 0.8 --num_episodes 50 --seed 42 --output evaluation_seed42.json
 ```
 
 Evaluation disables observation noise and pushes; friction, mass, and motor randomization retain their saved training settings. Repeat using additional seeds. Fixed seeds establish reproducibility for the same implementation and software environment; they do not establish general robustness.

@@ -90,11 +90,11 @@ To reproduce the benchmark evaluations for [`ckpt_007600.pt`](../logs/a1_speed_v
 
 ```powershell
 # 1. Evaluate Precision High-Speed Cruise (0.80 m/s - 100% survival, 0% fall rate):
-python evaluate.py --checkpoint logs/a1_speed_v5_uncapped/20261022_175743/ckpt_007600.pt --cmd_vel 0.8 --num_episodes 10
+python scripts/evaluate.py --checkpoint logs/a1_speed_v5_uncapped/20261022_175743/ckpt_007600.pt --cmd_vel 0.8 --num_episodes 10
 
 # 2. Evaluate Full Sprint Tracking (1.00 m/s - 0.90 m/s avg, peaks at 1.15 m/s):
-python evaluate.py --checkpoint logs/a1_speed_v5_uncapped/20261022_175743/ckpt_007600.pt --cmd_vel 1.0 --num_episodes 10
+python scripts/evaluate.py --checkpoint logs/a1_speed_v5_uncapped/20261022_175743/ckpt_007600.pt --cmd_vel 1.0 --num_episodes 10
 
 # 3. Evaluate Top Sprint Burst (1.20 m/s - peaks up to 1.47 m/s):
-python evaluate.py --checkpoint logs/a1_speed_v5_uncapped/20261022_175743/ckpt_007600.pt --cmd_vel 1.2 --num_episodes 10
+python scripts/evaluate.py --checkpoint logs/a1_speed_v5_uncapped/20261022_175743/ckpt_007600.pt --cmd_vel 1.2 --num_episodes 10
 ```

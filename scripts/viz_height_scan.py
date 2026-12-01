@@ -17,14 +17,15 @@ because no policy has been trained on terrain yet:
   mixed  step, ramp and gap in sequence
 
 Examples:
-  python viz_height_scan.py --terrain mixed                                    # live window, CPG gait
-  python viz_height_scan.py --terrain mixed --checkpoint <ckpt.pt>             # a policy drives
-  python viz_height_scan.py --terrain mixed --record scan.mp4 --duration 15    # offscreen MP4
-  python viz_height_scan.py --terrain step --static --x 1.0 --png scan.png     # still frame
-  python viz_height_scan.py --course hurdle --level 5 --checkpoint <ckpt.pt>   # Phase 5 obstacle
-  python viz_height_scan.py --course mixed --level 5 --checkpoint <ckpt.pt>    # hurdle, step, gap in turn
+  python scripts/viz_height_scan.py --terrain mixed                                    # live window, CPG gait
+  python scripts/viz_height_scan.py --terrain mixed --checkpoint <ckpt.pt>             # a policy drives
+  python scripts/viz_height_scan.py --terrain mixed --record scan.mp4 --duration 15    # offscreen MP4
+  python scripts/viz_height_scan.py --terrain step --static --x 1.0 --png scan.png     # still frame
+  python scripts/viz_height_scan.py --course hurdle --level 5 --checkpoint <ckpt.pt>   # Phase 5 obstacle
+  python scripts/viz_height_scan.py --course mixed --level 5 --checkpoint <ckpt.pt>    # hurdle, step, gap in turn
 A 47-input checkpoint is widened with zero scan weights, so it behaves exactly as trained.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import math
 import os
@@ -163,7 +164,7 @@ def make_env_and_policy(args):
         from a1_parkour_mujoco.switch_policy import resolve_checkpoint
         ckpt = torch.load(resolve_checkpoint(args.checkpoint), map_location="cpu", weights_only=True)
         apply_config_dict(cfg, ckpt.get("env_config", {}))
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cfg.waypoint.enabled = True
     cfg.waypoint.route.enabled = False
     if args.course:

@@ -144,7 +144,7 @@ Weights are not in Git (`logs/` and `a1_waypoint_v1/` are ignored). They are dis
 ## Working notes (easy to get wrong)
 
 - Use the `drone_env` conda environment (MuJoCo 3.16, torch); the system Python has neither. With `--torch_threads 2`, one PPO update takes about 0.3 s (16 envs), so several runs can share a 28-core machine.
-- Tests: `python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools test_terrain test_terrain_reward test_terrain_contact test_vec_env test_jump_metrics` and `python test_audit_fixes.py`.
+- Tests: `python -m unittest discover -s tests -t .` and `python tests/test_audit_fixes.py`.
 - `train.py` turns the calf-contact collision fix on by default (`reward.collision_foot_exclusion_radius = 0.03`). The config default stays 0.0 so iteration-1 runs replay unchanged; `--legacy_collision` restores the old behaviour.
 - The learned action σ stays at about 1.0–1.4, so training-time success is near zero even for good policies (3200: 2/40 stochastic against 20/20 deterministic). Never select or gate on training success; use `eval_waypoint_iter2.py`.
 - Validation completion swings widely between consecutive checkpoints, and the final checkpoint is rarely the best. Select on seeds 30000+, confirm on 40000+. Seeds 50000+ were reserved for the final gate and are now spent.

@@ -89,7 +89,7 @@ Raised the adaptive KL learning rate floor from $1\times 10^{-5} \to 5\times 10^
 
 The 4,000-iteration training run was executed using the command:
 ```bash
-python train.py --num_envs 16 --max_iter 4000 --resume logs/a1_speed_curriculum/20261017_150929/ckpt_000200.pt --experiment a1_speed_curriculum_v2
+python scripts/train.py --num_envs 16 --max_iter 4000 --resume logs/a1_speed_curriculum/20261017_150929/ckpt_000200.pt --experiment a1_speed_curriculum_v2
 ```
 
 ### Empirical Verification:

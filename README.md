@@ -20,15 +20,15 @@ Details: [phase_5_plus/H_gate.md](phase_5_plus/H_gate.md).
 - **Obstacle traversal:** a terrain curriculum, plus a fix for a MuJoCo contact bug (stale midphase volumes) found during the work. Later steps added a privileged critic, success bootstrapping, adaptive level selection, gap-specific rewards and a hind-leg scrape penalty ([phase_5_plus/README.md](phase_5_plus/README.md), [documentation/phase5_handoff.md](documentation/phase5_handoff.md)).
 - **Tooling:** multi-process vectorised environments (28 cores), evaluators with separate selection, confirmation and final-test seed ranges, jump metrics, and a height-scan visualiser. The repo has about 180 unit tests.
 
-Overview of the techniques: [concepts_used.md](concepts_used.md). Commands: [run_guide.md](run_guide.md).
+Overview of the techniques: [documentation/concepts_used.md](documentation/concepts_used.md). Commands: [run_guide.md](run_guide.md).
 
 ## Running
 
 ```bash
 pip install mujoco torch numpy
-python -m unittest discover -p "test_*.py"
-python train.py --help
-python eval_terrain.py --help
+python -m unittest discover -s tests -t .
+python scripts/train.py --help
+python scripts/eval_terrain.py --help
 ```
 
 Trained weights are not included in the repository.

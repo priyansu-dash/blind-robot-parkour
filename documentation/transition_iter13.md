@@ -258,7 +258,7 @@ git tag checkpoint-pre-v4-analysis
 # [apply fixes]
 git add -A && git commit -m "fix: tanh bounding + action magnitude + weight decay + curriculum recalibration for v4"
 git tag checkpoint-v4-fixes-applied
-python train.py --num_envs 16 --max_iter 4000 --experiment a1_speed_curriculum_v4
+python scripts/train.py --num_envs 16 --max_iter 4000 --experiment a1_speed_curriculum_v4
 ```
 
 ---

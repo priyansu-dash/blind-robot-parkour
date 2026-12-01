@@ -9,8 +9,9 @@ Inputs (all produced by the project's own tools):
   logs/terrain_validation/hind_L4_select             per-checkpoint selection, seeds 30000+
   training_log.csv of the runs named below
 
-    python make_presentation_plots.py [--out media/presentation/plots]
+    python scripts/make_presentation_plots.py [--out media/presentation/plots]
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import csv
 import json

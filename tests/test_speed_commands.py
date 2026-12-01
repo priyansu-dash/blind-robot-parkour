@@ -163,7 +163,7 @@ class TestSuccessBootstrap(unittest.TestCase):
     @unittest.skipUnless(os.path.exists(BEST), "best checkpoint not available")
     def test_flag_reaches_config(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = subprocess.run([sys.executable, "train.py", "--waypoints", "--random_routes", "--no_route_curriculum",
+            out = subprocess.run([sys.executable, "scripts/train.py", "--waypoints", "--random_routes", "--no_route_curriculum",
                                   "--route_level", "1.0", "--height_scan", "--terrain", "--terrain_reward",
                                   "--skill_obs", "--swing_per_leg", "--init_from", BEST, "--num_envs", "4",
                                   "--num_workers", "2", "--max_iter", "2", "--success_bootstrap",
@@ -269,7 +269,7 @@ class TestEvaluationDefaults(unittest.TestCase):
 class TestSmokeTraining(unittest.TestCase):
     def test_train_with_speed_flags(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cmd = [sys.executable, "train.py", "--waypoints", "--random_routes", "--no_route_curriculum",
+            cmd = [sys.executable, "scripts/train.py", "--waypoints", "--random_routes", "--no_route_curriculum",
                    "--route_level", "1.0", "--height_scan", "--terrain", "--terrain_reward",
                    "--no_stall_terminate", "--swing_per_leg", "--stumble_calf", "--posture_reward",
                    "--posture_v2", "--front_brace", "0.2", "--skill_obs", "--rear_lift_scale", "1.4",

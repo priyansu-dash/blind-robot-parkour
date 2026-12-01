@@ -18,13 +18,13 @@ COMMON="--waypoints --random_routes --no_route_curriculum --route_level 1.0 --he
 for arm in "O1_gap27::--seed 42" "O2_gap27_adapt::--adaptive_levels 0.65 0.3 20 10 --seed 43"; do
   name=${arm%%::*}; flags=${arm#*::}
   echo "=== $(date '+%F %H:%M') $name: $flags"
-  timeout --signal=INT 3h $PY train.py $COMMON $flags --experiment a1_$name
+  timeout --signal=INT 3h $PY scripts/train.py $COMMON $flags --experiment a1_$name
   sleep 20; pkill -f "train.py.*a1_$name" ; sleep 5
 done
 echo "=== $(date '+%F %H:%M') training done"
-$PY eval_terrain.py --runs "logs/a1_O1_gap27" "logs/a1_O2_gap27_adapt" --every 1000 --checkpoints $BASE \
+$PY scripts/eval_terrain.py --runs "logs/a1_O1_gap27" "logs/a1_O2_gap27_adapt" --every 1000 --checkpoints $BASE \
   --levels 0 3 5 6 8 9 --episodes 10 --seed_base 30000 --workers 24 --out logs/terrain_validation/O_select
-$PY eval_terrain.py --runs "logs/a1_O1_gap27" "logs/a1_O2_gap27_adapt" --every 1000 --checkpoints $BASE \
+$PY scripts/eval_terrain.py --runs "logs/a1_O1_gap27" "logs/a1_O2_gap27_adapt" --every 1000 --checkpoints $BASE \
   --types gap --levels 3 5 6 7 8 9 --cmd_range 1.6 1.6 --episodes 10 --seed_base 30000 --workers 24 \
   --out logs/terrain_validation/O_select_v16
 $PY phase_5_plus/scripts/summarize.py --terrain logs/terrain_validation/O_select --select --top 20 \

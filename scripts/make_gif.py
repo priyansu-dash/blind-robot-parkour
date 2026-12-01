@@ -1,11 +1,12 @@
 """Convert an MP4 recording into a compact GIF for sharing.
 
-    python make_gif.py media/phase3_waypoints.mp4 media/phase3_waypoints.gif
-    python make_gif.py in.mp4 out.gif --width 720 --fps 12
+    python scripts/make_gif.py media/phase3_waypoints.mp4 media/phase3_waypoints.gif
+    python scripts/make_gif.py in.mp4 out.gif --width 720 --fps 12
 
 Frames are read one at a time, downscaled, and subsampled to the target frame rate,
 so long videos do not need to fit in memory at full resolution.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 
 import imageio.v2 as imageio

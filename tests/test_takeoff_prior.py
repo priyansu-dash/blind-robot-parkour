@@ -137,7 +137,7 @@ class TestTraining(unittest.TestCase):
             "--cmd_range", "0.5", "0.8", "--seed", "1", "--experiment", "smoke"]
 
     def run_train(self, extra, tmp):
-        return subprocess.run([sys.executable, "train.py", *self.BASE, "--log_dir", tmp, *extra],
+        return subprocess.run([sys.executable, "scripts/train.py", *self.BASE, "--log_dir", tmp, *extra],
                               capture_output=True, text=True, timeout=600)
 
     def test_refuses_fade_past_run_end(self):

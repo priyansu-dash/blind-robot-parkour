@@ -205,17 +205,17 @@ The runner saves after the update at iteration label 0, at labels divisible by 2
 The original invocation documented for this campaign was:
 
 ```powershell
-python train.py --waypoints --num_envs 16 --max_iter 8000 --experiment a1_waypoint_v1
+python scripts/train.py --waypoints --num_envs 16 --max_iter 8000 --experiment a1_waypoint_v1
 ```
 
 These reconstructed resume commands are consistent with the observed first CSV labels and `load_checkpoint`'s `saved_iteration + 1` logic; exact shell invocations are not stored in the saved configs:
 
 ```powershell
 # Second stage starts at label 201
-python train.py --waypoints --num_envs 16 --max_iter 8000 --experiment a1_waypoint_v1 --resume "logs/a1_waypoint_v1/20261025_210603/ckpt_000200.pt"
+python scripts/train.py --waypoints --num_envs 16 --max_iter 8000 --experiment a1_waypoint_v1 --resume "logs/a1_waypoint_v1/20261025_210603/ckpt_000200.pt"
 
 # Third stage starts at label 3201
-python train.py --waypoints --num_envs 16 --max_iter 8000 --experiment a1_waypoint_v1 --resume "logs/a1_waypoint_v1/20261025_212847/ckpt_003200.pt"
+python scripts/train.py --waypoints --num_envs 16 --max_iter 8000 --experiment a1_waypoint_v1 --resume "logs/a1_waypoint_v1/20261025_212847/ckpt_003200.pt"
 ```
 
 Resuming restores actor, critic, learned action standard deviations, optimizer state, and saved learning rate. It creates fresh environment instances and resets the run's seed to 42. It does not reconstruct the old simulator states, command timers, trajectories, or RNG stream at the interruption. Under the resume reconstruction above, the first run's work after label 200 and the second run's work after 3200 are not part of the ancestry of the final branch of weights; their CSVs still count as executed experiments.
@@ -234,7 +234,7 @@ Selecting 3200 means it performed well in evaluation after learning on the fixed
 
 | File | What changed or what it does | Relation to iteration 1 |
 |---|---|---|
-| [train.py](../train.py) | `--waypoints` enables waypoint mode and disables speed curriculum; creates vector environments and runner | Training entry point |
+| [train.py](../scripts/train.py) | `--waypoints` enables waypoint mode and disables speed curriculum; creates vector environments and runner | Training entry point |
 | [config.py](../a1_parkour_mujoco/config.py) | `WaypointConfig`: fixed goal positions, enable flag, acceptance radius; shared physics, reward, and PPO settings | Defines the experiment; randomized routes are not implemented |
 | [env.py](../a1_parkour_mujoco/env.py) | Goal direction/distance, relative heading, 47-input observation, goal reward, CPG steering, advancement, success/failure; arrival-circle protection | Core task and physics; later applied-torque fix is versioned separately |
 | [policy.py](../a1_parkour_mujoco/policy.py) | Actor/critic MLPs, Gaussian sampling, deterministic inference | Existing audited learner reused with 47 inputs; no new navigation encoder |
@@ -243,10 +243,10 @@ Selecting 3200 means it performed well in evaluation after learning on the fixed
 | [vec_env.py](../a1_parkour_mujoco/vec_env.py) | Independent environment instances, batched arrays, auto-reset and terminal-observation preservation | Training data collection; in-process by default |
 | [runner.py](../a1_parkour_mujoco/runner.py) | Collection/update loop, CSVs, checkpoint/resume; later navigation outcome columns and source hashes | Orchestrates training; later diagnostics do not prove those columns existed in old CSVs |
 | [a1.xml](../assets/a1/a1.xml) | Robot, joints, motors, flat ground, collision and physical parameters | Scene reused; no waypoint terrain obstacles were added |
-| [evaluate.py](../evaluate.py) | Loads saved config/weights; deterministic episodes, completion/failure metrics, JSON; later explicit timeout labels | Evaluation, not training |
-| [check_waypoint_checkpoints.py](../check_waypoint_checkpoints.py) | Screens saved checkpoints with batch seeds and confirms candidates | Initial checkpoint selection, not new learning |
-| [audit_waypoint_iter1.py](../audit_waypoint_iter1.py) | Fresh per-episode seeds, alternate routes, CPG ablation, confidence intervals and provenance | Later research validation; alternate courses here are not training curriculum |
-| [simulate.py](../simulate.py) | Checkpoint playback, interactive waypoint entry point, recording CLI | Inspection and demos; does not update network weights |
+| [evaluate.py](../scripts/evaluate.py) | Loads saved config/weights; deterministic episodes, completion/failure metrics, JSON; later explicit timeout labels | Evaluation, not training |
+| [check_waypoint_checkpoints.py](../scripts/check_waypoint_checkpoints.py) | Screens saved checkpoints with batch seeds and confirms candidates | Initial checkpoint selection, not new learning |
+| [audit_waypoint_iter1.py](../scripts/audit_waypoint_iter1.py) | Fresh per-episode seeds, alternate routes, CPG ablation, confidence intervals and provenance | Later research validation; alternate courses here are not training curriculum |
+| [simulate.py](../scripts/simulate.py) | Checkpoint playback, interactive waypoint entry point, recording CLI | Inspection and demos; does not update network weights |
 | [waypoint_viewer.py](../a1_parkour_mujoco/waypoint_viewer.py) | Clickable map, live robot view, runtime goal edits, visible arrival/failure state | Interactive testing only |
 | [recording.py](../a1_parkour_mujoco/recording.py) | GIF/MP4 encoding, two-panel route/robot videos, timing and outcome metadata | Added later for demonstration; not training data generation for PPO |
 | [test_waypoints.py](../test_waypoints.py), [test_waypoint_viewer.py](../test_waypoint_viewer.py) | Goal math, arrival/overshoot/fall priority, applied torque accounting, click mapping, lifecycle checks | Regression tests of contracts, not evidence of learned task success |
@@ -429,14 +429,14 @@ If the gate passes, freeze the validated teacher. If turning still fails, adjust
 
 ```powershell
 # Replay all 320 research episodes; creates a new local results directory
-python audit_waypoint_iter1.py --include-wide-turns
+python scripts/audit_waypoint_iter1.py --include-wide-turns
 
 # Regression checks
-python -m unittest test_waypoints test_waypoint_viewer -v
-python test_audit_fixes.py
+python -m unittest discover -s tests -t . -v
+python tests/test_audit_fixes.py
 
 # Original-course baseline in the viewer
-python simulate.py --type waypoint --checkpoint "logs/a1_waypoint_v1/20261025_212847/ckpt_003200.pt"
+python scripts/simulate.py --type waypoint --checkpoint "logs/a1_waypoint_v1/20261025_212847/ckpt_003200.pt"
 ```
 
 Without --include-wide-turns, the script’s primary plan contains 260 episodes. Saved supplemental plans describe the original additional 60 wider-turn episodes and their exploratory chronology; the flag replays all conditions. Re-evaluating after the torque correction preserves task dynamics but changes exact score accounting. Cross-runtime bitwise reproducibility is not claimed. One additional post-correction CLI smoke episode verified that a timeout prints TIMEOUT with 0/1 course completions; it is separate from the 320-episode research comparison.

@@ -28,7 +28,7 @@ phase_5_plus/scripts/train_queue.sh DE "$BASE" "$SPEED $FLAGS" \
   "DE0_ctrl::" "D1_prior::$PRIOR" "E1_fade::$FADE" "DE1_both::$PRIOR $FADE"
 for mode in "" "--level_cmd"; do
   out=logs/terrain_validation/DE_select${mode:+_lvlcmd}
-  $PY eval_terrain.py --runs "logs/a1_DE0_*" "logs/a1_D1_*" "logs/a1_E1_*" "logs/a1_DE1_*" --every 50 \
+  $PY scripts/eval_terrain.py --runs "logs/a1_DE0_*" "logs/a1_D1_*" "logs/a1_E1_*" "logs/a1_DE1_*" --every 50 \
     --levels 0 3 5 6 8 9 --episodes 10 --seed_base 30000 --workers 24 $mode --out $out
   $PY phase_5_plus/scripts/summarize.py --terrain $out --select --top 20 > $out/table.md
 done

@@ -225,7 +225,7 @@ class TestTraining(unittest.TestCase):
 
     def test_smoke(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = subprocess.run([sys.executable, "train.py", *self.BASE, "--log_dir", tmp,
+            out = subprocess.run([sys.executable, "scripts/train.py", *self.BASE, "--log_dir", tmp,
                                   "--cpg_fade", "0.8", "--cpg_fade_sched", "0", "2",
                                   "--gap_land_bonus", "2", "--gap_height", "1", "0.3", "--gap_foot", "-2",
                                   "--adaptive_levels", "0.65", "0.3", "1", "0", "--max_iter", "3"],
@@ -247,7 +247,7 @@ class TestTraining(unittest.TestCase):
 
     def test_refusals(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = subprocess.run([sys.executable, "train.py", *self.BASE, "--log_dir", tmp,
+            out = subprocess.run([sys.executable, "scripts/train.py", *self.BASE, "--log_dir", tmp,
                                   "--cpg_fade_sched", "0", "2", "--max_iter", "1"],
                                  capture_output=True, text=True, timeout=600)
             self.assertNotEqual(out.returncode, 0)

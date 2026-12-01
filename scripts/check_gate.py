@@ -12,8 +12,9 @@ episodes than required is reported as INSUFFICIENT-N, not PASS.
 Not checked here (and also required): variation across TRAINING seeds, observation-noise/push
 robustness, and that the evaluation ran on the reserved final-test seeds (--seed_base 50000).
 
-Usage: python check_gate.py logs/waypoint_v2_validation/final_gate [--label SUBSTRING]
+Usage: python scripts/check_gate.py logs/waypoint_v2_validation/final_gate [--label SUBSTRING]
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import csv
 import json

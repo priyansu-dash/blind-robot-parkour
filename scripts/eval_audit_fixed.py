@@ -4,6 +4,7 @@ eval_audit_fixed.py
 ───────────────────
 Systematic evaluation of audit-fixed checkpoints across target speeds.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 
 import os
 import math

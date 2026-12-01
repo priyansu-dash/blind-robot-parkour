@@ -11,14 +11,15 @@ that cell), then the panels run together; a panel that finishes first holds its 
 the outcome until all are done.
 
     # one clip
-    python make_comparison_videos.py terrain --type hurdle --level 5 --seed 40003 \
+    python scripts/make_comparison_videos.py terrain --type hurdle --level 5 --seed 40003 \
         --checkpoints A.pt B.pt --labels "Before" "After" --out media/cmp.mp4
-    python make_comparison_videos.py waypoint --course wide_left --seed 40001 \
+    python scripts/make_comparison_videos.py waypoint --course wide_left --seed 40001 \
         --checkpoints A.pt B.pt --labels "Iteration 1" "Iteration 2" --out media/cmp.mp4
 
 "cpg" in place of a checkpoint path runs the zero-residual CPG gait (configured from the next
 real checkpoint in the list, as eval_terrain.py --cpg_reference does).
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # repository root
 import argparse
 import copy
 import math

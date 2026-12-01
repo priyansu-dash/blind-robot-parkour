@@ -5,7 +5,7 @@
 > **Experiment:** `a1_speed_curriculum_v4`  
 > **Artifacts Produced:**  
 > - Checkpoints: `logs/a1_speed_curriculum_v4/20261019_165133/ckpt_000000.pt` through `ckpt_003999.pt` (4,000 iterations, 1.536M steps)  
-> - Demonstration GIFs: [`media/iteration-13.gif`](../media/iteration-13.gif) (6.0s trot, +1.71m) & [`media/iteration-14.gif`](../media/iteration-14.gif) (8.0s trot, +2.35m)
+> - Demonstration GIFs: `media/iteration-13.gif` (6.0s trot, +1.71m) & `media/iteration-14.gif` (8.0s trot, +2.35m)
 
 ---
 
@@ -99,12 +99,12 @@ Episode 5: steps= 216  fwd=0.33m/s  max|y|=0.486m  max|yaw|=91.4°  FALL
 
 Two continuous video recordings were generated using `simulate.py` with the trained checkpoint `ckpt_003999.pt`:
 
-1. **[`media/iteration-13.gif`](../media/iteration-13.gif)** (6.0 seconds, 150 frames):
+1. **`media/iteration-13.gif`** (6.0 seconds, 150 frames):
    - Continuous straight forward walk from $x = 0.0\text{ m} \to +1.71\text{ m}$.
    - Base height rock-steady at nominal standing height ($z \approx 0.21–0.23\text{ m}$).
    - Zero actuator saturation, clean sagittal foot placement.
 
-2. **[`media/iteration-14.gif`](../media/iteration-14.gif)** (8.0 seconds, 200 frames):
+2. **`media/iteration-14.gif`** (8.0 seconds, 200 frames):
    - Continuous straight forward walk from $x = 0.0\text{ m} \to +2.35\text{ m}$.
    - Flawless trot rhythm without any hip flaring or body stumbling.
 

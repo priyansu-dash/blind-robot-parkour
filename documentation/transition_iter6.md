@@ -20,7 +20,7 @@
 
 ## Iteration 1 — MuJoCo Physics Smoke Test
 **Date:** 11-Oct-2026 21:55 IST
-**GIF:** [`iteration-1.gif`](../media/iteration-1.gif) (7.2 MB — short clip)
+**GIF:** [`iteration-1.gif`](gifs/01_walk_early.gif) (7.2 MB — short clip)
 
 ### What Was Done
 - Loaded the Unitree A1 MuJoCo XML model (`assets/a1/a1.xml`)
@@ -51,7 +51,7 @@ Before implementing any controller, you must verify the physics simulation itsel
 
 ## Iteration 2 — First CPG Trot (No Stabilization)
 **Date:** 12-Oct-2026 21:38 IST
-**GIF:** [`iteration-2.gif`](../media/iteration-2.gif) (14.7 MB)
+**GIF:** `iteration-2.gif` (14.7 MB)
 
 ### What Was Done
 - Implemented a Central Pattern Generator (CPG) trot controller in `simulate.py`
@@ -88,7 +88,7 @@ Open-loop CPG with no feedback is equivalent to a blind walker — any tiny asym
 
 ## Iteration 3 — First PPO Trained Policy
 **Date:** 12-Oct-2026 22:16 IST
-**GIF:** [`iteration-3.gif`](../media/iteration-3.gif) (14.8 MB)
+**GIF:** `iteration-3.gif` (14.8 MB)
 
 ### What Was Done
 - Trained first PPO policy using `train.py`
@@ -127,7 +127,7 @@ Additionally, the reward function did not yet include the anti-zigzag yaw penalt
 
 ## Iteration 4 — CPG + Closed-Loop Yaw Stabilization ✅ FIRST SUCCESS
 **Date:** 12-Oct-2026 22:54 IST
-**GIF:** [`iteration-4.gif`](../media/iteration-4.gif) (15.0 MB) — **THE FIRST CLEAN WALK**
+**GIF:** `iteration-4.gif` (15.0 MB) — **THE FIRST CLEAN WALK**
 
 ### What Was Done
 - Added closed-loop heading stabilization to the CPG controller
@@ -168,7 +168,7 @@ The sagittal differential corrects heading error using the same mechanism that c
 
 ## Iteration 5 — Retrained PPO with Anti-Zigzag Rewards
 **Date:** 12-Oct-2026 22:59 IST
-**GIF:** [`iteration-5.gif`](../media/iteration-5.gif) (14.7 MB)
+**GIF:** `iteration-5.gif` (14.7 MB)
 
 ### What Was Done
 Retrained PPO policy with improved reward function:
@@ -211,7 +211,7 @@ More fundamentally: the comparison is unfair. The CPG baseline (iter 4) encodes 
 
 ## Iteration 6 — Camera Angle Experiment (Rear Chase Cam)
 **Date:** 14-Oct-2026 22:27 IST
-**GIF:** [`iteration-6.gif`](../media/iteration-6.gif) (9.6 MB)
+**GIF:** `iteration-6.gif` (9.6 MB)
 
 ### What Was Done
 - Experiment with camera perspective in `simulate.py`

@@ -13,6 +13,37 @@ A reinforcement-learning controller for the Unitree A1 quadruped, simulated in M
 
 Details: [phase_5_plus/H_gate.md](phase_5_plus/H_gate.md).
 
+## Progress
+
+### 1. Learning to walk
+A central pattern generator plus a learned residual, trained from scratch on flat ground. Early training (left) vs the final gait at 1.2 m/s (right).
+
+<p><img src="documentation/gifs/01_walk_early.gif" width="380"> <img src="documentation/gifs/02_walk_final.gif" width="380"></p>
+
+### 2. Waypoint navigation
+The policy follows random multi-waypoint routes at commanded speeds. Left: top view of the planned route (orange) and the actual path (blue).
+
+<img src="documentation/gifs/03_waypoints.gif" width="640">
+
+### 3. Terrain height scan
+A grid of 132 height rays around the robot (right: the scan as the policy sees it, red = raised terrain), shown here on a ramp.
+
+<img src="documentation/gifs/04_height_scan.gif" width="640">
+
+### 4. First obstacle training
+The same hurdle before training (left: gait generator only, no learned action) and after the first obstacle curriculum (right).
+
+<img src="documentation/gifs/05_hurdle_before_after.gif" width="720">
+
+### 5. Final policy, hardest level (9)
+Each clip: the policy at the start of the obstacle work (left) vs the final policy (right).
+
+| Hurdle | Step |
+|---|---|
+| <img src="documentation/gifs/06_final_hurdle_L9.gif" width="400"> | <img src="documentation/gifs/07_final_step_L9.gif" width="400"> |
+| **Gap** | **Flat waypoint route** |
+| <img src="documentation/gifs/08_final_gap_L9.gif" width="400"> | <img src="documentation/gifs/09_final_route.gif" width="400"> |
+
 ## What was built
 
 - **Waypoint navigation:** a route-following locomotion policy with random routes and curriculum ramps ([documentation/waypoint_iter2.md](documentation/waypoint_iter2.md)).
@@ -31,7 +62,7 @@ python scripts/train.py --help
 python scripts/eval_terrain.py --help
 ```
 
-Trained weights are not included in the repository.
+Trained weights, training logs and full-length videos are not included in the repository.
 
 ## Credits
 

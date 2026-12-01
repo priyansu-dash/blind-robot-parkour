@@ -8,7 +8,7 @@
 
 ## Iteration 7 — Follow Camera + Global Hip-Abduction Steering
 **Date:** 14-Oct-2026 22:36 IST
-**GIF:** [`iteration-7.gif`](../media/iteration-7.gif) (11.6 MB)
+**GIF:** `iteration-7.gif` (11.6 MB)
 **Git Tag:** `iteration-7-baseline` (commit `35161cc`)
 
 ---

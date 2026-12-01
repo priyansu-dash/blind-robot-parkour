@@ -8,7 +8,7 @@
 
 ## Iteration 8 — Research-Grounded Sagittal Differential Trot
 **Date:** 14-Oct-2026 22:43 IST
-**GIF:** [`iteration-8.gif`](../media/iteration-8.gif) (14.9 MB)
+**GIF:** `iteration-8.gif` (14.9 MB)
 **Git Tag:** `checkpoint-it8-sagittal-trot` (commit `3e7ea28`)
 
 ---

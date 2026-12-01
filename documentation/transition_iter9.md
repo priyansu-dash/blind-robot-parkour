@@ -10,11 +10,11 @@
 
 | Checkpoint / Artifact | Survived Steps | Speed | Result |
 |---|---|---|---|
-| **`ckpt_000200.pt`** ([`iteration-9.gif`](../media/iteration-9.gif)) | **1000 / 1000 (0% falls)** | **0.415 m/s** | **BEST POLICY YET:** Walks forward 2.5m in 6.0s with solid height and 0 falls. |
+| **`ckpt_000200.pt`** (`iteration-9.gif`) | **1000 / 1000 (0% falls)** | **0.415 m/s** | **BEST POLICY YET:** Walks forward 2.5m in 6.0s with solid height and 0 falls. |
 | `ckpt_000400.pt` | 1000 / 1000 (0% falls) | 0.13–0.47 m/s | Strong forward progress, slightly higher yaw drift. |
 | `ckpt_001000.pt` | 1000 / 1000 (0% falls) | 0.33 m/s | Maintained posture, base height drifting down. |
 | `ckpt_001600.pt` | 11 steps | ~0.00 m/s | Policy begins terminating early. |
-| **`ckpt_002999.pt`** ([`iteration-10.gif`](../media/iteration-10.gif)) | 8 steps | ~0.00 m/s | **Policy Suicide Collapse:** Robot crouches to trigger termination at step 8. |
+| **`ckpt_002999.pt`** (`iteration-10.gif`) | 8 steps | ~0.00 m/s | **Policy Suicide Collapse:** Robot crouches to trigger termination at step 8. |
 
 ---
 
@@ -91,6 +91,6 @@ If you continue training without adjusting the reward balance, PPO will remain l
 
 ## Summary
 
-- **`ckpt_000200.pt` is our reigning champion** ($0.415\text{ m/s}$, zero falls, saved in [`iteration-9.gif`](../media/iteration-9.gif)).
+- **`ckpt_000200.pt` is our reigning champion** ($0.415\text{ m/s}$, zero falls, saved in `iteration-9.gif`).
 - The collapse at iteration 3,000 is a well-understood, textbook RL optimization bug (Reward Suicide).
 - Once the alive reward and termination penalty are rebalanced, training can run for 3,000–5,000 iterations to scale speed from $0.4\text{ m/s} \to 1.5+\text{ m/s}$ safely.

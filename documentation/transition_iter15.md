@@ -5,7 +5,7 @@
 > **Experiment:** `a1_speed_curriculum_v4` (Extended from Iteration 4,000 → 8,000)  
 > **Artifacts Produced:**  
 > - Checkpoints: `logs/a1_speed_curriculum_v4/20261019_201436/ckpt_004000.pt` through `ckpt_007999.pt` (Total 8,000 iterations, 3.072M steps)  
-> - Demonstration GIFs: [`media/iteration-15.gif`](../media/iteration-15.gif) (3.5 Hz cadence) & [`media/iteration-16.gif`](../media/iteration-16.gif) (Checkpoint 7999 sprint demo)
+> - Demonstration GIFs: `media/iteration-15.gif` (3.5 Hz cadence) & `media/iteration-16.gif` (Checkpoint 7999 sprint demo)
 
 ---
 
@@ -90,8 +90,8 @@ Evaluation summary
 
 ## 5. Visual Archive Additions
 
-* **[`media/iteration-15.gif`](../media/iteration-15.gif):** Checkpoint 3999 evaluated at $3.5\text{ Hz}$ cadence, demonstrating dynamic athletic trot with reduced foot drag.
-* **[`media/iteration-16.gif`](../media/iteration-16.gif):** Final Checkpoint 7999 recorded over $8.0\text{ seconds}$, demonstrating converged straight-line high-speed trotting.
+* **`media/iteration-15.gif`:** Checkpoint 3999 evaluated at $3.5\text{ Hz}$ cadence, demonstrating dynamic athletic trot with reduced foot drag.
+* **`media/iteration-16.gif`:** Final Checkpoint 7999 recorded over $8.0\text{ seconds}$, demonstrating converged straight-line high-speed trotting.
 
 ---
 

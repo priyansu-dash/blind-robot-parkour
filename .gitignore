@@ -12,12 +12,5 @@ logs_bench/
 .tempmediaStorage/
 a1_waypoint_v1/
 
-# Local demo recordings (shared separately, not committed)
-media/*.mp4
-media/phase*.gif
-media/phase*.json
-
-# Presentation plots and videos (local only)
-media/presentation/
-media/final_comparison/
-media/final_report/
+# Recordings, plots and checkpoints stay local; README GIFs live in documentation/gifs/
+media/

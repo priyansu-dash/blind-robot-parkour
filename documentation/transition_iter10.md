@@ -10,8 +10,8 @@
 
 | Iteration / Checkpoint | Media Artifact | Survival (Steps) | Fwd Velocity | Result / Key Observation |
 |---|---|---|---|---|
-| **Iteration 10** (`ckpt_002999.pt` from v1) | [`iteration-10.gif`](../media/iteration-10.gif) | 8 / 1000 | 0.00 m/s | **Policy Suicide Collapse:** Robot crouched to trigger termination at step 8 because $-1.51\text{ rew} > -70.63\text{ rew}$. |
-| **Iteration 11** (`ckpt_000400.pt` from v2) | [`iteration-11.gif`](../media/iteration-11.gif) | **1000 / 1000** | **0.27–0.47 m/s** | **Suicide Bug Eliminated:** Covered **1.63m in 6.0s**, $z = 0.253\text{ m}$, healthy positive returns (+49.0), zero falls. |
+| **Iteration 10** (`ckpt_002999.pt` from v1) | `iteration-10.gif` | 8 / 1000 | 0.00 m/s | **Policy Suicide Collapse:** Robot crouched to trigger termination at step 8 because $-1.51\text{ rew} > -70.63\text{ rew}$. |
+| **Iteration 11** (`ckpt_000400.pt` from v2) | `iteration-11.gif` | **1000 / 1000** | **0.27–0.47 m/s** | **Suicide Bug Eliminated:** Covered **1.63m in 6.0s**, $z = 0.253\text{ m}$, healthy positive returns (+49.0), zero falls. |
 | **Iteration 11 End** (`ckpt_003999.pt` from v2) | N/A | 35–500 | 0.05 m/s | **Curriculum Stalling:** Velocity stayed locked at $[0.2, 0.6]\text{ m/s}$ for 4000 iters; policy settled into low-torque shuffling. |
 
 ---

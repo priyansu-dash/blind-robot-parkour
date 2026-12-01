@@ -254,8 +254,8 @@ python scripts/simulate.py --checkpoint logs/a1_audit_fixed_v1/20261023_192535/c
 ```
 
 ### Visual Demonstration Archive
-* **Grand Champion (1.0 m/s tracking):** [`media/iteration-18_ckpt400_1.0ms.gif`](../media/iteration-18_ckpt400_1.0ms.gif) — Advanced $+4.97\text{ m}$ in 6.0s ($\approx 1.0\text{ m/s}$) with $z \approx 0.20\text{ m}$.
-* **Sprint Champion (1.2 m/s command):** [`media/iteration-18_ckpt1000_1.2ms.gif`](../media/iteration-18_ckpt1000_1.2ms.gif) — Propelled $+7.35\text{ m}$ forward in 6.0s ($\approx 1.47\text{ m/s}$ average, peaks at $2.42\text{ m/s}$).
+* **Grand Champion (1.0 m/s tracking):** `media/iteration-18_ckpt400_1.0ms.gif` — Advanced $+4.97\text{ m}$ in 6.0s ($\approx 1.0\text{ m/s}$) with $z \approx 0.20\text{ m}$.
+* **Sprint Champion (1.2 m/s command):** [`media/iteration-18_ckpt1000_1.2ms.gif`](gifs/02_walk_final.gif) — Propelled $+7.35\text{ m}$ forward in 6.0s ($\approx 1.47\text{ m/s}$ average, peaks at $2.42\text{ m/s}$).
 
 ---
 

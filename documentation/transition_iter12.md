@@ -19,7 +19,7 @@ Scanning all 21 checkpoints saved during the 4,000-iteration training run reveal
 | `ckpt_001200.pt` | 500 / 500 | +0.52 m | $[-4.67, +7.97]$ | ❌ Actions exceed simulator limit |
 | `ckpt_002000.pt` | 67 / 500 | +0.20 m | $[-18.39, +14.91]$ | ❌ Severe divergence |
 | `ckpt_002800.pt` | 500 / 500 | -0.59 m | $[-107.39, +77.38]$ | ❌ Complete saturation |
-| **`ckpt_003999.pt`** ([`iteration-12.gif`](../media/iteration-12.gif)) | 500 / 500 | -0.17 m | **$[-223.58, +206.14]$** | ❌ **Pinned to mechanical stops** |
+| **`ckpt_003999.pt`** (`iteration-12.gif`) | 500 / 500 | -0.17 m | **$[-223.58, +206.14]$** | ❌ **Pinned to mechanical stops** |
 
 ---
 

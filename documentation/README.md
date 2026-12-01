@@ -1,6 +1,10 @@
 # Documentation — Extreme Parkour MuJoCo
 
-## Current status — 9 November 2026
+## Current status — final (23 November 2026)
+
+**Final policy:** `logs/a1_K1_hind5/20261123_173024/ckpt_001000.pt` (184 inputs). Final gate on reserved seeds 50000+ (now spent): obstacle success **0.938**, levels 6–9 **0.96**, flat route suite **1.00** at 0.5–0.8 m/s commands; **0.971** at 1.6 m/s. See [../phase_5_plus/H_gate.md](../phase_5_plus/H_gate.md) and [../phase_5_plus/README.md](../phase_5_plus/README.md) for segments A–H (privileged critic, run-up speed, success bootstrap, adaptive levels, gap terms, hind-leg scrape fix). The policy crosses hurdles, steps and gaps by stepping; no ballistic jump emerged (peak base rise about 0.21 m). Phase 3 still holds under 0.5–0.8 m/s only; later training with `--cmd_range 0.4 0.8 --alive_cmd_ref 0.8` restored route completion at 0.4–0.8 m/s commands (1.00 on 40000+).
+
+## Status — 9 November 2026
 
 **Phase 3 iteration 2** passed the navigation gate on reserved seeds **under a reduced speed specification of 0.5–0.8 m/s**: 0.970 on the original course and 0.970 on the route suite, with 0.960 and 0.972 under observation noise and pushes. The original 0.4–0.8 m/s task is not solved (0.88 on development seeds). See [waypoint_iter2.md](waypoint_iter2.md) §5.2. Two training bugs were found and fixed:
 1. Calf end-cap ground contact was being penalized as a body collision, which made it the dominant reward term in every run, iteration 1 included.
@@ -132,12 +136,15 @@ Weights are not in Git (`logs/` and `a1_waypoint_v1/` are ignored). They are dis
 | `logs/a1_terrain_swing64_cap_s42/20261111_213205/ckpt_000300.pt` | Phase 5 Gate 4 checkpoint (11 Nov; scored in the pre-fix simulation) |
 | `logs/a1_terrain_fix_perleg_s42/20261112_183115/ckpt_000300.pt` | First Phase 5 policy trained in the fixed simulation (179 inputs) |
 | `logs/a1_spec_hs_s42/20261112_214940/ckpt_000500.pt` | Warm start of the final run (184 inputs) |
-| `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` | **Current best Phase 5 policy** (184 inputs): hurdle L6 1.0, step L5/L6 0.9/0.5; see [phase5_challenges.md](phase5_challenges.md) |
+| `logs/a1_hind_L4_s44/20261112_230711/ckpt_000650.pt` | Best Phase 5 policy before segments A–H (184 inputs): hurdle L6 1.0, step L5/L6 0.9/0.5; see [phase5_challenges.md](phase5_challenges.md) |
+| `logs/a1_O2_gap27_adapt/20261123_072255/ckpt_008000.pt` | Adaptive levels + gap terms (obstacle 0.904 on 40000+) |
+| `logs/a1_H2_stumble_clear/20261123_150152/ckpt_002500.pt` | Hind-leg scrape fix (obstacle 0.950 on 40000+) |
+| `logs/a1_K1_hind5/20261123_173024/ckpt_001000.pt` | **Final policy** (final gate 0.938 / route 1.00) |
 
 ## Working notes (easy to get wrong)
 
 - Use the `drone_env` conda environment (MuJoCo 3.16, torch); the system Python has neither. With `--torch_threads 2`, one PPO update takes about 0.3 s (16 envs), so several runs can share a 28-core machine.
-- Tests: `python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools test_terrain` (78 tests) and `python test_audit_fixes.py`.
+- Tests: `python -m unittest test_routes test_waypoints test_waypoint_viewer test_height_scan test_iter2_tools test_terrain test_terrain_reward test_terrain_contact test_vec_env test_jump_metrics` and `python test_audit_fixes.py`.
 - `train.py` turns the calf-contact collision fix on by default (`reward.collision_foot_exclusion_radius = 0.03`). The config default stays 0.0 so iteration-1 runs replay unchanged; `--legacy_collision` restores the old behaviour.
 - The learned action σ stays at about 1.0–1.4, so training-time success is near zero even for good policies (3200: 2/40 stochastic against 20/20 deterministic). Never select or gate on training success; use `eval_waypoint_iter2.py`.
 - Validation completion swings widely between consecutive checkpoints, and the final checkpoint is rarely the best. Select on seeds 30000+, confirm on 40000+. Seeds 50000+ were reserved for the final gate and are now spent.
@@ -148,3 +155,5 @@ Weights are not in Git (`logs/` and `a1_waypoint_v1/` are ignored). They are dis
 - Do not edit `a1_parkour_mujoco/*.py` while training runs: checkpoints record hashes of those files when saved.
 - `--terrain` checkpoints restore with terrain on. `eval_waypoint_iter2.py` and `simulate.py` force it off (flat suite and viewer); use `eval_terrain.py` and `viz_height_scan.py --course` for obstacles.
 - Each run's `ckpt_000000` is saved after the first update, so it is close to, but not identical with, a warm-start parent.
+- Training with `--num_workers 24 --num_envs 256 --torch_threads 4` uses all 28 cores (about 3.0 s per update, 3.1 GB). Keep training under 10 GB of RAM.
+- Laptop runs: wrap unattended training in `systemd-inhibit` so the machine does not suspend.

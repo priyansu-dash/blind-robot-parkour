@@ -62,7 +62,7 @@ python scripts/train.py --help
 python scripts/eval_terrain.py --help
 ```
 
-Trained weights, training logs and full-length videos are not included in the repository.
+Trained weights: `checkpoints/a1_checkpoints_final.zip` holds the final policy and the main comparison checkpoints. Unzip it in the repository root (`unzip checkpoints/a1_checkpoints_final.zip`); `CHECKPOINTS.md` inside lists each checkpoint and the commands that reproduce the results. Training logs and full-length videos are not included.
 
 ## Credits
 
